@@ -4,17 +4,22 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 - **Nama aplikasi:** AI Oplosan
 - **Package name:** `ai.bayurizki.oplosan`
-- **Versi:** `1.1.0` (`versionCode = 2`)
+- **Versi:** `1.1.1` (`versionCode = 3`)
 - **SDK:** `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`
 - **Repositori:** `https://github.com/zullremote/ai-oplosan`
+- **Rilis terbaru:** `https://github.com/zullremote/ai-oplosan/releases/latest`
 - **Bahasa & UI:** Kotlin, Jetpack Compose, Material 3, Material Icons Extended
 - **Penyimpanan:** Room/SQLite (riwayat chat) + `EncryptedSharedPreferences` (API Key, provider, tema, endpoint update, dan karakter)
 
 ## Tangkapan Layar
 
-| Beranda (Mode Terang) | Pengaturan (Mode Gelap) |
+| Beranda (Mode Terang) | Pengaturan - Tab General |
 | --- | --- |
-| ![Beranda](docs/screenshots/01-beranda.png) | ![Pengaturan](docs/screenshots/02-pengaturan.png) |
+| ![Beranda](docs/screenshots/01-beranda.png) | ![General](docs/screenshots/02-pengaturan.png) |
+
+| Pengaturan - Tab API Key | Pengaturan - Tab Tentang |
+| --- | --- |
+| ![API Key](docs/screenshots/09-pengaturan-apikey.png) | ![Tentang](docs/screenshots/10-pengaturan-tentang.png) |
 
 | Oplosan - fallback otomatis | Arena Pro |
 | --- | --- |
@@ -37,6 +42,15 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 - Edge-to-edge dengan penanganan `WindowInsets` (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) untuk Android 16+.
 - Seluruh tombol dan indikator memakai ikon vektor Material. Tidak ada karakter emoji di kode UI, label, notifikasi, maupun string aplikasi.
 
+### Pengaturan Terfilter: General, API Key, Tentang (v1.1.1)
+
+- Halaman Pengaturan dibagi menjadi tiga tab/filter di bawah judul agar tidak menumpuk dalam satu daftar panjang:
+  - **General:** Tampilan (Ikuti Sistem, Mode Terang, Mode Gelap) dan Karakter / Persona AI.
+  - **API Key:** ringkasan Waterfall Router, status kesehatan slot, seluruh slot provider, tombol tambah provider custom, dan Model Arena Pro.
+  - **Tentang:** kartu info aplikasi (versi, package name, repositori), Pembaruan Aplikasi, dan Keamanan & Privasi.
+- Tab aktif ditandai warna merah dengan ikon vektor (`Tune`, `Key`, `Info`); perpindahan tab mengatur ulang posisi scroll dan tetap rapi di Mode Terang maupun Gelap.
+- Dialog tambah/edit/hapus provider dan karakter tetap berfungsi dari tab masing-masing.
+
 ### Tema: Ikuti Sistem / Mode Terang / Mode Gelap (v1.1.0)
 
 - Pilihan tema di Pengaturan: **Ikuti Sistem** (default), **Mode Terang**, dan **Mode Gelap**, masing-masing dengan ikon vektor `BrightnessAuto`, `LightMode`, dan `DarkMode`.
@@ -57,7 +71,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 ### In-App Updater - GitHub Releases API (v1.1.0)
 
-- Bagian **Pembaruan Aplikasi** di Pengaturan menampilkan versi terpasang (`v1.1.0`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
+- Bagian **Pembaruan Aplikasi** di tab Tentang menampilkan versi terpasang (`v1.1.1`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
 - Endpoint default: `https://api.github.com/repos/zullremote/ai-oplosan/releases/latest`.
 - Parser `UpdateParser` membaca `tag_name` (menghapus awalan `v`), membandingkan SemVer `major.minor.patch` terhadap `BuildConfig.VERSION_NAME`, menampilkan `body` sebagai changelog Markdown, dan menyaring `assets` untuk mengambil `browser_download_url` dari aset yang berakhiran `-release.apk`.
 - Jika versi lebih baru tersedia, dialog pembaruan menampilkan changelog, nama/ukuran aset, dan tombol **Unduh & Pasang**. Tombol **Nanti** menutup dialog; **Batalkan** tersedia saat unduhan berjalan.
@@ -127,7 +141,7 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── OplosanAppRoot.kt         # Tema dinamis, system bar, shell chat + pengaturan
 │   ├── theme/                    # Palet terang/gelap, tipografi, Material 3 theme
 │   ├── components/               # Top bar, bubble, Markdown, input bar, PersonaSelector, badge, logo
-│   └── screens/                  # ChatScreen, DrawerContent, SettingsScreen
+│   └── screens/                  # ChatScreen, DrawerContent, SettingsScreen (tab General/API Key/Tentang)
 └── util/Formatters.kt            # Format waktu relatif dan ukuran file
 ```
 
@@ -168,10 +182,10 @@ Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi int
 ./build.sh clean
 ```
 
-Hasil build v1.1.0:
+Hasil build v1.1.1:
 
-- `dist/AI-Oplosan-1.1.0-debug.apk`
-- `dist/AI-Oplosan-1.1.0-release.apk`
+- `dist/AI-Oplosan-1.1.1-debug.apk`
+- `dist/AI-Oplosan-1.1.1-release.apk`
 - Output Gradle asli: `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`
 
 ### Signing rilis permanen
@@ -229,7 +243,7 @@ Hasil: 0 error.
 
 Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario berikut:
 
-- Upgrade in-place dari `v1.0.0` (versionCode 1) ke `v1.1.0` (versionCode 2) dengan keystore permanen yang sama; sertifikat APK release diverifikasi dengan `apksigner`.
+- Upgrade in-place dari `v1.0.0` (versionCode 1) ke `v1.1.0` (versionCode 2) lalu ke `v1.1.1` (versionCode 3) dengan keystore permanen yang sama; sertifikat APK release diverifikasi dengan `apksigner`.
 - Edge-to-edge status bar/navigation bar serta penanganan keyboard (IME insets).
 - Mode Oplosan: Gemini `429` -> OpenRouter `503` -> OpenCode `200` streaming, badge fallback tampil, status `Cooldown 429` muncul dan pulih otomatis.
 - Failover karena timeout 30 detik sebelum token pertama, termasuk tampilan status "Beralih ke ..." dan alasan kegagalan; error non-retryable `400` menampilkan kartu kesalahan dengan Coba Lagi dan Tutup.
@@ -237,6 +251,7 @@ Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario
 - Stop Generate menghentikan socket segera dan menyimpan jawaban parsial dengan badge `Dihentikan`.
 - Lampiran galeri 2000x1500 px terkompresi menjadi JPEG 1280 px (38 KB) dan terkirim sebagai `image_url` Base64; lampiran kamera melalui FileProvider juga berhasil.
 - Tema: Mode Terang dan Mode Gelap diterapkan langsung, ikon status/navigation bar mengikuti, dan pilihan tetap bertahan setelah aplikasi ditutup paksa. Latar gelap terverifikasi `#0F172A` dan permukaan `#1E293B`.
+- Pengaturan terfilter: tab **General**, **API Key**, dan **Tentang** diuji di Mode Terang dan Mode Gelap; tiap tab hanya menampilkan grupnya sendiri, posisi scroll direset saat berpindah tab, dan dialog tetap berfungsi.
 - Karakter: menambah karakter kustom "Guru Sabar", mengedit, memilih lewat dropdown toolbar, menghapus karakter aktif (otomatis kembali ke Default), serta memverifikasi request mock: `system` di indeks 0 untuk karakter kustom dan "Teknisi & Kode", dan tidak ada `system` untuk Default (Netral).
 - Updater dengan mock GitHub Releases API lokal: respons versi sama (`v1.1.0` -> "sudah versi terbaru"), error HTTP 503, rilis `v1.2.0` dengan changelog dan aset `AI-Oplosan-1.2.0-release.apk`, unduhan progresif (terlihat 40% dan 85%), validasi APK, pengalihan ke layar izin "Install unknown apps" saat izin belum ada, lalu pembukaan otomatis Package Installer setelah izin diberikan. Tombol **Pasang Sekarang** juga membuka ulang pemasang paket.
 - Data mock dan pengujian dibersihkan setelah verifikasi; aplikasi rilis akhir dipasang dengan data default bersih.

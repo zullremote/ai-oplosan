@@ -42,9 +42,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -54,9 +56,11 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -85,10 +89,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,6 +165,12 @@ import kotlinx.coroutines.launch
 
 private enum class DisplayStatus { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNCONFIGURED }
 
+private enum class SettingsTab(val label: String, val icon: ImageVector) {
+    GENERAL("General", Icons.Rounded.Tune),
+    API_KEYS("API Key", Icons.Rounded.Key),
+    ABOUT("Tentang", Icons.Rounded.Info)
+}
+
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     val viewModel: SettingsViewModel = viewModel()
@@ -216,6 +228,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var showAddPersona by remember { mutableStateOf(false) }
     var deletingPersona by remember { mutableStateOf<Persona?>(null) }
 
+    var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
+
     BackHandler(onBack = onBack)
 
     val providers = settings.providers
@@ -232,146 +246,165 @@ fun SettingsScreen(onBack: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         containerColor = OplosanBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { SettingsTopBar(onBack = onBack) },
+        topBar = {
+            Column {
+                SettingsTopBar(onBack = onBack)
+                SettingsTabBar(selected = selectedTab, onSelect = { selectedTab = it })
+            }
+        },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(key = "router-info") {
-                RouterInfoCard(
-                    activeCount = activeCount,
-                    readyCount = readyCount,
-                    issueCount = issueCount,
-                    onResetAll = {
-                        viewModel.resetAllHealth()
-                        scope.launch { snackbarHostState.showSnackbar("Semua status kesehatan direset.") }
-                    }
-                )
-            }
+        key(selectedTab) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (selectedTab) {
+                    SettingsTab.GENERAL -> {
+                        item(key = "theme-header") {
+                            SectionHeader(
+                                title = "Tampilan",
+                                subtitle = "Pilih tema aplikasi. Perubahan langsung diterapkan dan disimpan."
+                            )
+                        }
 
-            item(key = "theme-header") {
-                SectionHeader(
-                    title = "Tampilan",
-                    subtitle = "Pilih tema aplikasi. Perubahan langsung diterapkan dan disimpan."
-                )
-            }
+                        item(key = "theme-selector") {
+                            ThemeSelectorCard(
+                                selected = settings.themeMode,
+                                onSelect = { mode ->
+                                    viewModel.setThemeMode(mode)
+                                    scope.launch { snackbarHostState.showSnackbar("Tema: ${themeModeLabel(mode)}") }
+                                }
+                            )
+                        }
 
-            item(key = "theme-selector") {
-                ThemeSelectorCard(
-                    selected = settings.themeMode,
-                    onSelect = { mode ->
-                        viewModel.setThemeMode(mode)
-                        scope.launch { snackbarHostState.showSnackbar("Tema: ${themeModeLabel(mode)}") }
-                    }
-                )
-            }
+                        item(key = "persona-header") {
+                            SectionHeader(
+                                title = "Karakter / Persona AI",
+                                subtitle = "Karakter aktif dikirim sebagai pesan system pertama di setiap request."
+                            )
+                        }
 
-            item(key = "persona-header") {
-                SectionHeader(
-                    title = "Karakter / Persona AI",
-                    subtitle = "Karakter aktif dikirim sebagai pesan system pertama di setiap request."
-                )
-            }
-
-            item(key = "persona-section") {
-                PersonaSectionCard(
-                    personas = settings.personas,
-                    activePersonaId = settings.activePersonaId,
-                    onSelect = { id ->
-                        viewModel.setActivePersona(id)
-                        val name = settings.personas.firstOrNull { it.id == id }?.name ?: "Default (Netral)"
-                        scope.launch { snackbarHostState.showSnackbar("Karakter aktif: $name") }
-                    },
-                    onAdd = { showAddPersona = true },
-                    onEdit = { persona -> editingPersona = persona },
-                    onDelete = { persona -> deletingPersona = persona }
-                )
-            }
-
-            item(key = "providers-header") {
-                SectionHeader(
-                    title = "Slot Provider",
-                    subtitle = "Urutkan dengan panah. Slot teratas dicoba lebih dulu."
-                )
-            }
-
-            itemsIndexed(
-                items = providers,
-                key = { _, slot -> slot.id }
-            ) { index, slot ->
-                ProviderCard(
-                    index = index,
-                    total = providers.size,
-                    slot = slot,
-                    healthMap = health,
-                    now = now,
-                    onToggle = { enabled -> viewModel.setEnabled(slot.id, enabled) },
-                    onMoveUp = { viewModel.moveProvider(slot.id, -1) },
-                    onMoveDown = { viewModel.moveProvider(slot.id, +1) },
-                    onReset = {
-                        viewModel.resetHealth(slot.id)
-                        scope.launch { snackbarHostState.showSnackbar("Status ${slot.label} direset.") }
-                    },
-                    onEdit = { editingSlot = slot },
-                    onDelete = { deletingSlot = slot }
-                )
-            }
-
-            item(key = "add-custom") {
-                Button(
-                    onClick = { showAddDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
-                ) {
-                    Text(
-                        text = "+ Tambah Provider Custom",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            item(key = "arena-models") {
-                ArenaModelCard(
-                    selectedId = settings.arenaModel,
-                    onSelect = { modelId ->
-                        viewModel.setArenaModel(modelId)
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Model Arena Pro: ${ArenaModels.find(modelId).name}")
+                        item(key = "persona-section") {
+                            PersonaSectionCard(
+                                personas = settings.personas,
+                                activePersonaId = settings.activePersonaId,
+                                onSelect = { id ->
+                                    viewModel.setActivePersona(id)
+                                    val name = settings.personas.firstOrNull { it.id == id }?.name ?: "Default (Netral)"
+                                    scope.launch { snackbarHostState.showSnackbar("Karakter aktif: $name") }
+                                },
+                                onAdd = { showAddPersona = true },
+                                onEdit = { persona -> editingPersona = persona },
+                                onDelete = { persona -> deletingPersona = persona }
+                            )
                         }
                     }
-                )
-            }
 
-            item(key = "updates-header") {
-                SectionHeader(
-                    title = "Pembaruan Aplikasi",
-                    subtitle = "Periksa rilis terbaru dari GitHub Releases API."
-                )
-            }
+                    SettingsTab.API_KEYS -> {
+                        item(key = "router-info") {
+                            RouterInfoCard(
+                                activeCount = activeCount,
+                                readyCount = readyCount,
+                                issueCount = issueCount,
+                                onResetAll = {
+                                    viewModel.resetAllHealth()
+                                    scope.launch { snackbarHostState.showSnackbar("Semua status kesehatan direset.") }
+                                }
+                            )
+                        }
 
-            item(key = "updates-section") {
-                UpdateSectionCard(
-                    installedVersion = BuildConfig.VERSION_NAME,
-                    endpoint = settings.updateEndpoint,
-                    onEndpointChange = viewModel::setUpdateEndpoint,
-                    state = updateState,
-                    onCheck = viewModel::checkForUpdates
-                )
-            }
+                        item(key = "providers-header") {
+                            SectionHeader(
+                                title = "Slot Provider",
+                                subtitle = "Urutkan dengan panah. Slot teratas dicoba lebih dulu."
+                            )
+                        }
 
-            item(key = "security") {
-                SecurityFooter()
+                        itemsIndexed(
+                            items = providers,
+                            key = { _, slot -> slot.id }
+                        ) { index, slot ->
+                            ProviderCard(
+                                index = index,
+                                total = providers.size,
+                                slot = slot,
+                                healthMap = health,
+                                now = now,
+                                onToggle = { enabled -> viewModel.setEnabled(slot.id, enabled) },
+                                onMoveUp = { viewModel.moveProvider(slot.id, -1) },
+                                onMoveDown = { viewModel.moveProvider(slot.id, +1) },
+                                onReset = {
+                                    viewModel.resetHealth(slot.id)
+                                    scope.launch { snackbarHostState.showSnackbar("Status ${slot.label} direset.") }
+                                },
+                                onEdit = { editingSlot = slot },
+                                onDelete = { deletingSlot = slot }
+                            )
+                        }
+
+                        item(key = "add-custom") {
+                            Button(
+                                onClick = { showAddDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp)
+                                    .height(50.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
+                            ) {
+                                Text(
+                                    text = "+ Tambah Provider Custom",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        item(key = "arena-models") {
+                            ArenaModelCard(
+                                selectedId = settings.arenaModel,
+                                onSelect = { modelId ->
+                                    viewModel.setArenaModel(modelId)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Model Arena Pro: ${ArenaModels.find(modelId).name}")
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    SettingsTab.ABOUT -> {
+                        item(key = "app-info") {
+                            AppInfoCard()
+                        }
+
+                        item(key = "updates-header") {
+                            SectionHeader(
+                                title = "Pembaruan Aplikasi",
+                                subtitle = "Periksa rilis terbaru dari GitHub Releases API."
+                            )
+                        }
+
+                        item(key = "updates-section") {
+                            UpdateSectionCard(
+                                installedVersion = BuildConfig.VERSION_NAME,
+                                endpoint = settings.updateEndpoint,
+                                onEndpointChange = viewModel::setUpdateEndpoint,
+                                state = updateState,
+                                onCheck = viewModel::checkForUpdates
+                            )
+                        }
+
+                        item(key = "security") {
+                            SecurityCard()
+                        }
+                    }
+                }
             }
         }
     }
@@ -602,7 +635,7 @@ private fun SettingsTopBar(onBack: () -> Unit) {
                         maxLines = 1
                     )
                     Text(
-                        text = "Provider, urutan & status",
+                        text = "Preferensi aplikasi & koneksi AI",
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 11.sp,
                         color = OplosanTextSecondary,
@@ -1096,52 +1129,197 @@ private fun ArenaModelCard(selectedId: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun SecurityFooter() {
-    Column {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = OplosanSlateSoft
-        ) {
+private fun SettingsTabBar(selected: SettingsTab, onSelect: (SettingsTab) -> Unit) {
+    Surface(color = OplosanSurface) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.Top
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(OplosanSlateSoft)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SettingsTab.entries.forEach { tab ->
+                    val active = tab == selected
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (active) OplosanRed else Color.Transparent)
+                            .clickable { onSelect(tab) }
+                            .padding(horizontal = 4.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = if (active) OplosanWhite else OplosanTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (active) OplosanWhite else OplosanTextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = OplosanBorder)
+        }
+    }
+}
+
+@Composable
+private fun AppInfoCard() {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrandMark(size = 52.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Oplosan",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = OplosanTextPrimary,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Multi-provider AI chat dengan Waterfall Router",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                PillBadge(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    containerColor = OplosanBlueSoft,
+                    contentColor = OplosanBlueDark,
+                    icon = Icons.Rounded.CheckCircle
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Aplikasi chat native Android dengan routing otomatis ke beberapa provider OpenAI-compatible, streaming real-time, lampiran gambar, tema gelap, dan karakter AI kustom.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OplosanTextSecondary,
+                lineHeight = 17.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = OplosanBorder)
+            Spacer(Modifier.height(10.dp))
+            AppInfoRow(
+                icon = Icons.Rounded.Info,
+                label = "Versi terpasang",
+                value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            )
+            Spacer(Modifier.height(8.dp))
+            AppInfoRow(
+                icon = Icons.Rounded.Code,
+                label = "Package name",
+                value = BuildConfig.APPLICATION_ID
+            )
+            Spacer(Modifier.height(8.dp))
+            AppInfoRow(
+                icon = Icons.Rounded.Language,
+                label = "Repositori",
+                value = "github.com/${UpdateDefaults.GITHUB_OWNER}/${UpdateDefaults.GITHUB_REPO}"
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppInfoRow(icon: ImageVector, label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(OplosanSlateSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = OplosanTextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                color = OplosanTextSecondary
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OplosanTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecurityCard() {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(OplosanBlueSoft),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = OplosanBlue,
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Keamanan API Key",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = OplosanTextPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "API Key disimpan terenkripsi di perangkat dengan EncryptedSharedPreferences dan hanya dikirim ke Base URL provider terkait. Aplikasi tidak mengirim data ke server lain.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.5.sp,
-                        color = OplosanTextSecondary,
-                        lineHeight = 17.sp
-                    )
-                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Keamanan & Privasi",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = OplosanTextPrimary
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "API Key, endpoint, tema, dan karakter disimpan terenkripsi di perangkat menggunakan EncryptedSharedPreferences. Data hanya dikirim ke Base URL provider dan endpoint pembaruan yang Anda atur; tidak ada server perantara atau telemetri.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OplosanTextSecondary,
+                    lineHeight = 17.sp
+                )
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "AI Oplosan ${BuildConfig.VERSION_NAME} · ai.bayurizki.oplosan",
-            style = MaterialTheme.typography.bodySmall,
-            fontSize = 10.5.sp,
-            color = OplosanTextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
