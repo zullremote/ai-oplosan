@@ -57,6 +57,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 
 @Composable
@@ -73,7 +74,7 @@ fun ChatInputBar(
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
-    Surface(color = OplosanWhite, shadowElevation = 10.dp) {
+    Surface(color = OplosanSurface, shadowElevation = 10.dp) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

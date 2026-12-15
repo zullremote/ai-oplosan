@@ -1,5 +1,6 @@
 package ai.bayurizki.oplosan.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,9 +44,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.bayurizki.oplosan.BuildConfig
+import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.ui.components.BrandMark
+import ai.bayurizki.oplosan.ui.components.PersonaSelector
 import ai.bayurizki.oplosan.ui.components.PillBadge
+import ai.bayurizki.oplosan.ui.theme.OplosanBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanBorder
@@ -54,6 +60,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 import ai.bayurizki.oplosan.util.formatRelativeTime
 
@@ -62,6 +69,9 @@ fun DrawerContent(
     sessions: List<SessionEntity>,
     currentSessionId: String?,
     activeProviderCount: Int,
+    personas: List<Persona>,
+    activePersonaId: String,
+    onSelectPersona: (String) -> Unit,
     onNewChat: () -> Unit,
     onSelectSession: (String) -> Unit,
     onDeleteSession: (SessionEntity) -> Unit,
@@ -71,7 +81,7 @@ fun DrawerContent(
         modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth()
-            .background(OplosanWhite)
+            .background(OplosanSurface)
     ) {
         Row(
             modifier = Modifier
@@ -121,7 +131,28 @@ fun DrawerContent(
             )
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = OplosanBackground,
+            border = BorderStroke(1.dp, OplosanBorder)
+        ) {
+            PersonaSelector(
+                personas = personas,
+                activePersonaId = activePersonaId,
+                onSelect = onSelectPersona,
+                label = "Karakter aktif",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         Row(
             modifier = Modifier
@@ -260,7 +291,7 @@ fun DrawerContent(
         }
 
         Text(
-            text = "AI Oplosan 1.0.0",
+            text = "AI Oplosan ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.bodySmall,
             fontSize = 10.5.sp,
             color = OplosanTextMuted,
@@ -290,7 +321,7 @@ private fun SessionRow(
             modifier = Modifier
                 .size(30.dp)
                 .clip(RoundedCornerShape(9.dp))
-                .background(if (selected) OplosanWhite else OplosanSlateSoft),
+                .background(if (selected) OplosanSurface else OplosanSlateSoft),
             contentAlignment = Alignment.Center
         ) {
             Icon(

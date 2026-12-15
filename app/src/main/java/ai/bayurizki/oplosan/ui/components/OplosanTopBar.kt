@@ -43,8 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.data.ArenaModels
+import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.RoutingMode
-import ai.bayurizki.oplosan.ui.theme.OplosanAmberBright
+import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -55,11 +56,12 @@ import ai.bayurizki.oplosan.ui.theme.OplosanBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 
 /**
- * Custom toolbar: menu, brand, routing-mode segmented control, and a context row that either
- * explains Auto Hemat (Oplosan) or offers the Arena Pro model picker.
+ * Custom toolbar: menu, brand, routing-mode segmented control, a routing context row (Auto Hemat
+ * info or Arena Pro model picker) and an always-visible persona picker row.
  */
 @Composable
 fun OplosanTopBar(
@@ -68,9 +70,12 @@ fun OplosanTopBar(
     arenaModel: String,
     onArenaModelChange: (String) -> Unit,
     activeSlotCount: Int,
+    personas: List<Persona>,
+    activePersonaId: String,
+    onPersonaChange: (String) -> Unit,
     onMenuClick: () -> Unit
 ) {
-    Surface(color = OplosanWhite) {
+    Surface(color = OplosanSurface) {
         Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
                 modifier = Modifier
@@ -140,8 +145,8 @@ fun OplosanTopBar(
                     Spacer(Modifier.width(6.dp))
                     PillBadge(
                         text = if (activeSlotCount == 0) "Belum ada key" else "$activeSlotCount aktif",
-                        containerColor = OplosanAmberBright.copy(alpha = 0.45f),
-                        contentColor = Color(0xFF713F12)
+                        containerColor = OplosanAmber.copy(alpha = 0.28f),
+                        contentColor = OplosanAmberText
                     )
                 }
             } else {
@@ -177,6 +182,16 @@ fun OplosanTopBar(
                     )
                 }
             }
+
+            PersonaSelector(
+                personas = personas,
+                activePersonaId = activePersonaId,
+                onSelect = onPersonaChange,
+                label = "Karakter",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            )
             HorizontalDivider(color = OplosanBorder)
         }
     }

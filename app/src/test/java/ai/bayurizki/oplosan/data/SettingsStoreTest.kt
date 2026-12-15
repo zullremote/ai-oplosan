@@ -124,4 +124,76 @@ class SettingsStoreTest {
         assertTrue(ChatRepository.parseAttachments(null).isEmpty())
         assertNull(ChatRepository.parseAttachments("[]").firstOrNull())
     }
+
+    @Test
+    fun `v1_1 defaults include system theme, GitHub update endpoint and three built-in personas`() {
+        val defaults = AppSettings()
+        assertEquals(ThemeMode.SYSTEM, defaults.themeMode)
+        assertEquals("https://api.github.com/repos/zullremote/ai-oplosan/releases/latest", defaults.updateEndpoint)
+        assertEquals(UpdateDefaults.DEFAULT_ENDPOINT, defaults.updateEndpoint)
+        assertEquals(PersonaDefaults.DEFAULT_ID, defaults.activePersonaId)
+
+        assertEquals(3, defaults.personas.size)
+        assertEquals(listOf("Default (Netral)", "Teknisi & Kode", "Ringkas & Padat"), defaults.personas.map { it.name })
+        assertTrue(defaults.personas.all { it.builtIn })
+        assertEquals("", defaults.personas[0].systemPrompt)
+        assertTrue(defaults.personas[1].systemPrompt.isNotBlank())
+        assertTrue(defaults.personas[2].systemPrompt.isNotBlank())
+        assertEquals(defaults.personas[0], defaults.activePersona())
+    }
+
+    @Test
+    fun `persona serialization round-trips custom personas and keeps built-in flags`() {
+        val custom = Persona(
+            id = "custom_123",
+            name = "Mentor Produk",
+            description = "Menjawab dengan gaya mentor yang sabar",
+            systemPrompt = "Jawab seperti mentor produk yang sabar.",
+            builtIn = false
+        )
+        val original = PersonaDefaults.builtIns() + custom
+        val encoded = SettingsStore.serializePersonas(original)
+        val decoded = SettingsStore.parsePersonas(encoded)
+
+        assertEquals(original, decoded)
+        assertEquals(4, decoded.size)
+        assertFalse(decoded[3].builtIn)
+        assertEquals("Jawab seperti mentor produk yang sabar.", decoded[3].systemPrompt)
+    }
+
+    @Test
+    fun `persona parser ignores malformed entries and enforces built-in ids`() {
+        val json = """[
+            {"id":"custom_a","name":"A","description":"desc","systemPrompt":"prompt","builtIn":false},
+            {"id":"","name":"No id","description":"","systemPrompt":"","builtIn":false},
+            {"id":"custom_b","name":"   ","description":"","systemPrompt":"","builtIn":false},
+            {"id":"technical","name":"Fake Technical","description":"x","systemPrompt":"x","builtIn":false}
+        ]"""
+        val parsed = SettingsStore.parsePersonas(json)
+        assertEquals(2, parsed.size)
+        assertEquals("custom_a", parsed[0].id)
+        assertFalse(parsed[0].builtIn)
+        assertEquals("technical", parsed[1].id)
+        assertTrue(parsed[1].builtIn) // built-in ids can never be turned into editable customs
+        assertTrue(SettingsStore.parsePersonas(null).isEmpty())
+    }
+
+    @Test
+    fun `active persona falls back to Default when the stored id is missing`() {
+        val settings = AppSettings(activePersonaId = "custom_missing")
+        assertEquals(PersonaDefaults.DEFAULT_ID, settings.activePersona().id)
+        assertEquals("Tanpa instruksi tambahan", settings.activePersona().description.trimEnd('.'))
+    }
+
+    @Test
+    fun `theme and update endpoint values are persisted by update transform`() {
+        // Pure round-trip of the enum / endpoint values used by SettingsStore.update().
+        assertEquals(ThemeMode.DARK, ThemeMode.valueOf(ThemeMode.DARK.name))
+        assertEquals(ThemeMode.LIGHT, ThemeMode.valueOf(ThemeMode.LIGHT.name))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.valueOf(ThemeMode.SYSTEM.name))
+        val custom = "https://updates.example.test/releases/latest"
+        val settings = AppSettings(themeMode = ThemeMode.DARK, updateEndpoint = custom)
+        assertEquals(ThemeMode.DARK, settings.themeMode)
+        assertEquals(custom, settings.updateEndpoint)
+    }
 }

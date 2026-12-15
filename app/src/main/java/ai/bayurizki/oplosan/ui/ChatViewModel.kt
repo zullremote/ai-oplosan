@@ -9,10 +9,12 @@ import ai.bayurizki.oplosan.data.ChatRepository
 import ai.bayurizki.oplosan.data.MessageEntity
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.MessageStatus
+import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.ResponseMeta
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.media.ImageUtils
 import ai.bayurizki.oplosan.network.ApiMessage
+import ai.bayurizki.oplosan.network.PersonaPrompting
 import ai.bayurizki.oplosan.network.RouteEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -259,8 +261,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             previous?.cancelAndJoin()
 
             val history = repository.getMessages(sessionId)
-            val apiMessages = buildApiMessages(history)
             val settingsSnapshot = container.settingsStore.settings.value
+            val activePersona = settingsSnapshot.activePersona()
+            val apiMessages = buildApiMessages(history, activePersona)
 
             _draft.value = ChatDraft(streamId = streamId, sessionId = sessionId, phase = DraftPhase.ROUTING)
 
@@ -412,8 +415,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamJob = job
     }
 
-    /** Builds the API history, including Base64 images for the newest user turns (up to 6 images). */
-    private suspend fun buildApiMessages(history: List<MessageEntity>): List<ApiMessage> = withContext(Dispatchers.IO) {
+    /**
+     * Builds the API history, including Base64 images for the newest user turns (up to 6 images)
+     * and the active persona's system instruction at index 0 when it is not Default (Netral).
+     */
+    private suspend fun buildApiMessages(
+        history: List<MessageEntity>,
+        persona: Persona
+    ): List<ApiMessage> = withContext(Dispatchers.IO) {
         val window = history
             .filter { message ->
                 message.role == MessageRole.USER ||
@@ -444,7 +453,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         newestFirst.reverse()
-        newestFirst
+        PersonaPrompting.withSystemMessage(newestFirst, persona)
     }
 
     private fun emitEvent(message: String) {

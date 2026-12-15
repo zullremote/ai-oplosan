@@ -21,7 +21,7 @@ cd "$SCRIPT_DIR"
 
 APP_NAME="AI Oplosan"
 APP_ID="ai.bayurizki.oplosan"
-VERSION_NAME="1.0.0"
+VERSION_NAME="1.1.0"
 DIST_DIR="$SCRIPT_DIR/dist"
 
 # ----------------------------- locate Android SDK ---------------------------

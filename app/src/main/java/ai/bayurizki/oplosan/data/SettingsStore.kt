@@ -16,7 +16,8 @@ import java.util.Collections
 import java.util.UUID
 
 /**
- * Secure storage for provider slots, API keys, routing mode and Arena model.
+ * Secure storage for provider slots, API keys, routing mode, Arena model, theme preference,
+ * update endpoint and AI personas.
  *
  * Everything lives in [EncryptedSharedPreferences] (AES-256-GCM values, AES-256-SIV keys backed
  * by the Android Keystore master key). Health/cooldown markers are non-sensitive and live in
@@ -49,7 +50,37 @@ class SettingsStore(context: Context) {
         val storedModel = prefs.getString(KEY_ARENA_MODEL, ArenaModels.DEFAULT_ID) ?: ArenaModels.DEFAULT_ID
         val arenaModel = if (storedModel in ArenaModels.IDS) storedModel else ArenaModels.DEFAULT_ID
 
-        return AppSettings(providers = providers, routingMode = mode, arenaModel = arenaModel)
+        val themeMode = runCatching {
+            ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
+
+        val updateEndpoint = prefs.getString(KEY_UPDATE_ENDPOINT, UpdateDefaults.DEFAULT_ENDPOINT)
+            ?: UpdateDefaults.DEFAULT_ENDPOINT
+
+        val storedPersonas = runCatching { parsePersonas(prefs.getString(KEY_PERSONAS, null)) }
+            .onFailure { Log.w(TAG, "Gagal membaca karakter kustom, memakai bawaan", it) }
+            .getOrNull()
+            .orEmpty()
+        // Built-in personas always come from the current app defaults; only custom ones are restored.
+        val personas = PersonaDefaults.builtIns() +
+            storedPersonas.filter { !it.builtIn && it.id !in PersonaDefaults.BUILT_IN_IDS }
+        val storedActivePersona = prefs.getString(KEY_ACTIVE_PERSONA, PersonaDefaults.DEFAULT_ID)
+            ?: PersonaDefaults.DEFAULT_ID
+        val activePersonaId = if (personas.any { it.id == storedActivePersona }) {
+            storedActivePersona
+        } else {
+            PersonaDefaults.DEFAULT_ID
+        }
+
+        return AppSettings(
+            providers = providers,
+            routingMode = mode,
+            arenaModel = arenaModel,
+            themeMode = themeMode,
+            updateEndpoint = updateEndpoint,
+            personas = personas,
+            activePersonaId = activePersonaId
+        )
     }
 
     private fun update(transform: (AppSettings) -> AppSettings) {
@@ -59,6 +90,10 @@ class SettingsStore(context: Context) {
                 .putString(KEY_PROVIDERS, serializeProviders(next.providers))
                 .putString(KEY_MODE, next.routingMode.name)
                 .putString(KEY_ARENA_MODEL, next.arenaModel)
+                .putString(KEY_THEME_MODE, next.themeMode.name)
+                .putString(KEY_UPDATE_ENDPOINT, next.updateEndpoint)
+                .putString(KEY_PERSONAS, serializePersonas(next.personas))
+                .putString(KEY_ACTIVE_PERSONA, next.activePersonaId)
                 .apply()
             _settings.value = next
         }
@@ -126,12 +161,60 @@ class SettingsStore(context: Context) {
         update { it.copy(arenaModel = modelId) }
     }
 
+    fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
+
+    fun setUpdateEndpoint(endpoint: String) = update { it.copy(updateEndpoint = endpoint) }
+
+    fun setActivePersona(id: String) = update { current ->
+        if (current.personas.none { it.id == id }) current else current.copy(activePersonaId = id)
+    }
+
+    fun addPersona(draft: PersonaDraft): String {
+        val id = "custom_${UUID.randomUUID()}"
+        val persona = Persona(
+            id = id,
+            name = draft.name.trim(),
+            description = draft.description.trim(),
+            systemPrompt = draft.systemPrompt.trim(),
+            builtIn = false
+        )
+        update { current -> current.copy(personas = current.personas + persona) }
+        return id
+    }
+
+    fun updatePersona(id: String, draft: PersonaDraft) = update { current ->
+        current.copy(
+            personas = current.personas.map { persona ->
+                if (persona.id == id && !persona.builtIn && id !in PersonaDefaults.BUILT_IN_IDS) {
+                    persona.copy(
+                        name = draft.name.trim(),
+                        description = draft.description.trim(),
+                        systemPrompt = draft.systemPrompt.trim()
+                    )
+                } else {
+                    persona
+                }
+            }
+        )
+    }
+
+    fun deletePersona(id: String) = update { current ->
+        if (id in PersonaDefaults.BUILT_IN_IDS) return@update current
+        val remaining = current.personas.filterNot { it.id == id && !it.builtIn }
+        val nextActive = if (current.activePersonaId == id) PersonaDefaults.DEFAULT_ID else current.activePersonaId
+        current.copy(personas = remaining, activePersonaId = nextActive)
+    }
+
     companion object {
         private const val TAG = "SettingsStore"
         private const val FILE_NAME = "oplosan_secure_prefs"
         private const val KEY_PROVIDERS = "providers_json_v1"
         private const val KEY_MODE = "routing_mode"
         private const val KEY_ARENA_MODEL = "arena_model"
+        private const val KEY_THEME_MODE = "theme_mode_v1"
+        private const val KEY_UPDATE_ENDPOINT = "update_endpoint_v1"
+        private const val KEY_PERSONAS = "personas_json_v1"
+        private const val KEY_ACTIVE_PERSONA = "active_persona_id_v1"
 
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)
@@ -184,6 +267,40 @@ class SettingsStore(context: Context) {
                     enabled = obj.optBoolean("enabled", true),
                     builtIn = builtIn,
                     group = if (builtIn) group else ProviderGroup.CUSTOM
+                )
+            }
+            return result
+        }
+
+        internal fun serializePersonas(personas: List<Persona>): String {
+            val array = JSONArray()
+            personas.forEach { persona ->
+                array.put(
+                    JSONObject()
+                        .put("id", persona.id)
+                        .put("name", persona.name)
+                        .put("description", persona.description)
+                        .put("systemPrompt", persona.systemPrompt)
+                        .put("builtIn", persona.builtIn)
+                )
+            }
+            return array.toString()
+        }
+
+        internal fun parsePersonas(json: String?): List<Persona> {
+            if (json.isNullOrBlank()) return emptyList()
+            val array = JSONArray(json)
+            val result = ArrayList<Persona>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val name = obj.optString("name").trim().takeIf { it.isNotBlank() } ?: continue
+                result += Persona(
+                    id = id,
+                    name = name,
+                    description = obj.optString("description", ""),
+                    systemPrompt = obj.optString("systemPrompt", ""),
+                    builtIn = obj.optBoolean("builtIn", false) || id in PersonaDefaults.BUILT_IN_IDS
                 )
             }
             return result

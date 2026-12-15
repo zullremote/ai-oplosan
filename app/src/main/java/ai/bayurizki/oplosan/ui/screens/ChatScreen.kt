@@ -101,6 +101,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 import kotlinx.coroutines.launch
 import java.io.File
@@ -112,7 +113,8 @@ private data class PromptSuggestion(
     val iconColor: Color
 )
 
-private val PROMPT_SUGGESTIONS = listOf(
+@Composable
+private fun promptSuggestions(): List<PromptSuggestion> = listOf(
     PromptSuggestion(
         icon = Icons.AutoMirrored.Rounded.AltRoute,
         text = "Jelaskan cara kerja waterfall router secara singkat",
@@ -208,13 +210,16 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
             ModalDrawerSheet(
                 modifier = Modifier.width(312.dp),
                 drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                drawerContainerColor = OplosanWhite,
+                drawerContainerColor = OplosanSurface,
                 drawerContentColor = OplosanTextPrimary
             ) {
                 DrawerContent(
                     sessions = sessions,
                     currentSessionId = currentSessionId,
                     activeProviderCount = settings.providers.count { it.isEligible },
+                    personas = settings.personas,
+                    activePersonaId = settings.activePersonaId,
+                    onSelectPersona = { id -> settingsViewModel.setActivePersona(id) },
                     onNewChat = {
                         viewModel.newConversation()
                         scope.launch { drawerState.close() }
@@ -243,6 +248,9 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
                     arenaModel = settings.arenaModel,
                     onArenaModelChange = { model -> settingsViewModel.setArenaModel(model) },
                     activeSlotCount = settings.providers.count { it.isEligible },
+                    personas = settings.personas,
+                    activePersonaId = settings.activePersonaId,
+                    onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
                     onMenuClick = { scope.launch { drawerState.open() } }
                 )
             },
@@ -319,7 +327,7 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     if (pendingDelete != null) {
         AlertDialog(
             onDismissRequest = { sessionToDelete = null },
-            containerColor = OplosanWhite,
+            containerColor = OplosanSurface,
             shape = RoundedCornerShape(20.dp),
             icon = {
                 Box(
@@ -435,7 +443,7 @@ private fun EmptyState(onSuggestionClick: (String) -> Unit) {
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = OplosanWhite,
+            color = OplosanSurface,
             border = androidx.compose.foundation.BorderStroke(1.dp, OplosanBorder),
             shadowElevation = 1.dp
         ) {
@@ -476,13 +484,13 @@ private fun EmptyState(onSuggestionClick: (String) -> Unit) {
                 .padding(start = 4.dp)
         )
         Spacer(Modifier.height(8.dp))
-        PROMPT_SUGGESTIONS.forEach { suggestion ->
+        promptSuggestions().forEach { suggestion ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(OplosanWhite)
+                    .background(OplosanSurface)
                     .border(1.dp, OplosanBorder, RoundedCornerShape(14.dp))
                     .clickable { onSuggestionClick(suggestion.text) }
                     .padding(horizontal = 12.dp, vertical = 11.dp),

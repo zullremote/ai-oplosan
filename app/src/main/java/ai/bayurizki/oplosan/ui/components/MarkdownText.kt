@@ -38,6 +38,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
+import ai.bayurizki.oplosan.ui.theme.LocalOplosanPalette
 import ai.bayurizki.oplosan.ui.theme.OplosanCodeBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanCodeHeader
 import ai.bayurizki.oplosan.ui.theme.OplosanCodeText
@@ -258,16 +259,34 @@ private fun CodeBlock(language: String, code: String, onCopy: () -> Unit) {
     }
 }
 
+private data class InlineMarkdownColors(
+    val codeBackground: Color,
+    val codeText: Color,
+    val linkColor: Color
+)
+
 /** Renders inline **bold**, *italic*, `code`, ~~strike~~ and [links](url) as an AnnotatedString. */
-fun inlineMarkdown(text: String, baseColor: Color): AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = baseColor)) {
-        appendInline(text, baseColor, bold = false, italic = false, strike = false)
+@Composable
+fun inlineMarkdown(text: String, baseColor: Color): AnnotatedString {
+    val palette = LocalOplosanPalette.current
+    val colors = InlineMarkdownColors(
+        codeBackground = palette.surfaceAlt,
+        codeText = palette.redOnSoft,
+        linkColor = OplosanBlue
+    )
+    return remember(text, baseColor, colors) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = baseColor)) {
+                appendInline(text, baseColor, colors, bold = false, italic = false, strike = false)
+            }
+        }
     }
 }
 
 private fun AnnotatedString.Builder.appendInline(
     text: String,
     baseColor: Color,
+    colors: InlineMarkdownColors,
     bold: Boolean,
     italic: Boolean,
     strike: Boolean
@@ -290,7 +309,7 @@ private fun AnnotatedString.Builder.appendInline(
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) {
                     withStyle(baseStyle) {
-                        appendInline(text.substring(i + 2, end), baseColor, true, italic, strike)
+                        appendInline(text.substring(i + 2, end), baseColor, colors, true, italic, strike)
                     }
                     i = end + 2
                 } else {
@@ -303,7 +322,7 @@ private fun AnnotatedString.Builder.appendInline(
                 val end = text.indexOf("~~", i + 2)
                 if (end > i + 2) {
                     withStyle(baseStyle) {
-                        appendInline(text.substring(i + 2, end), baseColor, bold, italic, true)
+                        appendInline(text.substring(i + 2, end), baseColor, colors, bold, italic, true)
                     }
                     i = end + 2
                 } else {
@@ -318,8 +337,8 @@ private fun AnnotatedString.Builder.appendInline(
                     withStyle(
                         baseStyle.copy(
                             fontFamily = FontFamily.Monospace,
-                            background = OplosanSlateSoft,
-                            color = OplosanRedDark
+                            background = colors.codeBackground,
+                            color = colors.codeText
                         )
                     ) {
                         append(text.substring(i + 1, end))
@@ -335,7 +354,7 @@ private fun AnnotatedString.Builder.appendInline(
                 val end = text.indexOf('*', i + 1)
                 if (end > i + 1 && (end + 1 >= text.length || text[end + 1] != '*')) {
                     withStyle(baseStyle) {
-                        appendInline(text.substring(i + 1, end), baseColor, bold, true, strike)
+                        appendInline(text.substring(i + 1, end), baseColor, colors, bold, true, strike)
                     }
                     i = end + 1
                 } else {
@@ -352,7 +371,7 @@ private fun AnnotatedString.Builder.appendInline(
                         val label = text.substring(i + 1, closeLabel)
                         withStyle(
                             baseStyle.copy(
-                                color = OplosanBlue,
+                                color = colors.linkColor,
                                 textDecoration = TextDecoration.Underline
                             )
                         ) {

@@ -28,3 +28,14 @@ fun formatRelativeTime(timestamp: Long, now: Long = System.currentTimeMillis()):
     val pattern = if (sameYear) "d MMM" else "d MMM yyyy"
     return SimpleDateFormat(pattern, Locale.forLanguageTag("id-ID")).format(Date(timestamp))
 }
+
+/** Formats a byte count for the update dialog and asset list. */
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val locale = Locale.forLanguageTag("id-ID")
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(locale, "%.0f KB", bytes / 1024.0)
+        else -> String.format(locale, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+}

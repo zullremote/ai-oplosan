@@ -6,6 +6,13 @@ enum class RoutingMode {
     ARENA_PRO
 }
 
+/** Theme preference persisted in [SettingsStore]. */
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
 /** Provider groups. Priority is always defined by the order of [AppSettings.providers]. */
 enum class ProviderGroup {
     FREE,
@@ -40,8 +47,79 @@ data class ProviderSlot(
 data class AppSettings(
     val providers: List<ProviderSlot> = ProviderDefaults.defaultProviders(),
     val routingMode: RoutingMode = RoutingMode.OPLOSAN,
-    val arenaModel: String = ArenaModels.DEFAULT_ID
+    val arenaModel: String = ArenaModels.DEFAULT_ID,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val updateEndpoint: String = UpdateDefaults.DEFAULT_ENDPOINT,
+    val personas: List<Persona> = PersonaDefaults.builtIns(),
+    val activePersonaId: String = PersonaDefaults.DEFAULT_ID
+) {
+    /** Returns the active persona, falling back to Default (Netral) if it was removed. */
+    fun activePersona(): Persona =
+        personas.firstOrNull { it.id == activePersonaId }
+            ?: personas.firstOrNull { it.id == PersonaDefaults.DEFAULT_ID }
+            ?: PersonaDefaults.defaultPersona()
+}
+
+/** AI character / persona with optional system instruction. */
+data class Persona(
+    val id: String,
+    val name: String,
+    val description: String,
+    val systemPrompt: String,
+    val builtIn: Boolean = false
 )
+
+data class PersonaDraft(
+    val name: String,
+    val description: String,
+    val systemPrompt: String
+)
+
+object PersonaDefaults {
+    const val DEFAULT_ID = "default"
+    const val TECHNICAL_ID = "technical"
+    const val CONCISE_ID = "concise"
+
+    val BUILT_IN_IDS: Set<String> = setOf(DEFAULT_ID, TECHNICAL_ID, CONCISE_ID)
+
+    fun defaultPersona(): Persona = builtIns().first()
+
+    fun builtIns(): List<Persona> = listOf(
+        Persona(
+            id = DEFAULT_ID,
+            name = "Default (Netral)",
+            description = "Tanpa instruksi tambahan.",
+            systemPrompt = "",
+            builtIn = true
+        ),
+        Persona(
+            id = TECHNICAL_ID,
+            name = "Teknisi & Kode",
+            description = "Jawaban langsung ke inti teknis, kode bersih, tanpa basa-basi.",
+            systemPrompt = "Anda adalah teknisi perangkat lunak senior. Jawab langsung ke inti teknis, " +
+                "berikan kode yang bersih, idiomatis, dan siap pakai. Hindari basa-basi, pengulangan, " +
+                "dan kalimat pembuka yang tidak perlu. Jika ada risiko atau asumsi penting, sebutkan " +
+                "secara singkat bersama solusinya.",
+            builtIn = true
+        ),
+        Persona(
+            id = CONCISE_ID,
+            name = "Ringkas & Padat",
+            description = "Jawaban singkat terstruktur dalam poin-poin inti.",
+            systemPrompt = "Berikan jawaban yang singkat dan padat. Susun dalam poin-poin inti yang " +
+                "terstruktur, hindari paragraf panjang dan pengulangan. Langsung sampaikan informasi " +
+                "paling penting terlebih dahulu.",
+            builtIn = true
+        )
+    )
+}
+
+object UpdateDefaults {
+    const val GITHUB_OWNER = "zullremote"
+    const val GITHUB_REPO = "ai-oplosan"
+    const val DEFAULT_ENDPOINT = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val APK_ASSET_SUFFIX = "-release.apk"
+}
 
 /** Editable fields from the provider editor dialog. */
 data class ProviderDraft(

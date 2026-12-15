@@ -72,6 +72,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanRedDark
 import ai.bayurizki.oplosan.ui.theme.OplosanRedSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 
 private val AiBubbleShape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
@@ -187,7 +188,7 @@ private fun AssistantBubble(
         Column(modifier = Modifier.weight(1f)) {
             Surface(
                 shape = AiBubbleShape,
-                color = OplosanWhite,
+                color = OplosanSurface,
                 border = BorderStroke(1.dp, OplosanBorder)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -312,7 +313,7 @@ fun DraftBubble(
 
                 DraftPhase.ROUTING -> Surface(
                     shape = AiBubbleShape,
-                    color = OplosanWhite,
+                    color = OplosanSurface,
                     border = BorderStroke(1.dp, OplosanBorder)
                 ) {
                     Row(
@@ -360,7 +361,7 @@ fun DraftBubble(
 
                 DraftPhase.STREAMING, DraftPhase.COMPLETED -> Surface(
                     shape = AiBubbleShape,
-                    color = OplosanWhite,
+                    color = OplosanSurface,
                     border = BorderStroke(1.dp, OplosanBorder)
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -414,7 +415,7 @@ private fun ErrorBubble(
 ) {
     Surface(
         shape = AiBubbleShape,
-        color = OplosanWhite,
+        color = OplosanSurface,
         border = BorderStroke(1.dp, OplosanRedBorder)
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {

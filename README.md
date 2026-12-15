@@ -4,13 +4,15 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 - **Nama aplikasi:** AI Oplosan
 - **Package name:** `ai.bayurizki.oplosan`
+- **Versi:** `1.1.0` (`versionCode = 2`)
 - **SDK:** `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`
+- **Repositori:** `https://github.com/zullremote/ai-oplosan`
 - **Bahasa & UI:** Kotlin, Jetpack Compose, Material 3, Material Icons Extended
-- **Penyimpanan:** Room/SQLite (riwayat chat) + `EncryptedSharedPreferences` (API Key dan konfigurasi provider)
+- **Penyimpanan:** Room/SQLite (riwayat chat) + `EncryptedSharedPreferences` (API Key, provider, tema, endpoint update, dan karakter)
 
 ## Tangkapan Layar
 
-| Beranda | Pengaturan Provider |
+| Beranda (Mode Terang) | Pengaturan (Mode Gelap) |
 | --- | --- |
 | ![Beranda](docs/screenshots/01-beranda.png) | ![Pengaturan](docs/screenshots/02-pengaturan.png) |
 
@@ -18,14 +20,50 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 | --- | --- |
 | ![Fallback](docs/screenshots/03-waterfall-fallback.png) | ![Arena Pro](docs/screenshots/04-arena-pro.png) |
 
+| Chat Mode Gelap | Tambah Karakter |
+| --- | --- |
+| ![Mode Gelap](docs/screenshots/05-mode-gelap.png) | ![Karakter](docs/screenshots/06-karakter.png) |
+
+| Dialog Pembaruan | Progres Unduhan |
+| --- | --- |
+| ![Pembaruan](docs/screenshots/07-pembaruan.png) | ![Progres](docs/screenshots/08-progres-unduhan.png) |
+
 ## Fitur
 
 ### Branding dan UI
 
 - Launcher icon adaptive vector monogram **AO** geometris berwarna merah `#D32F2F` dan putih `#FFFFFF` (`mipmap-anydpi-v26` + fallback legacy untuk API 24-25, termasuk layer monochrome untuk themed icon).
-- Palet merah, putih, kuning amber, dan biru: aksi utama merah, aksen biru, badge peringatan/fallback kuning amber, latar `#F8FAFC` dengan kartu putih dan border halus.
+- Palet merah, putih, kuning amber, dan biru: aksi utama merah, aksen biru, badge peringatan/fallback kuning amber, latar terang `#F8FAFC` dengan kartu putih dan border halus.
 - Edge-to-edge dengan penanganan `WindowInsets` (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) untuk Android 16+.
 - Seluruh tombol dan indikator memakai ikon vektor Material. Tidak ada karakter emoji di kode UI, label, notifikasi, maupun string aplikasi.
+
+### Tema: Ikuti Sistem / Mode Terang / Mode Gelap (v1.1.0)
+
+- Pilihan tema di Pengaturan: **Ikuti Sistem** (default), **Mode Terang**, dan **Mode Gelap**, masing-masing dengan ikon vektor `BrightnessAuto`, `LightMode`, dan `DarkMode`.
+- Preferensi tema disimpan secara persisten di `EncryptedSharedPreferences` dan langsung diterapkan tanpa restart.
+- Palet gelap kontras: latar `#0F172A`, permukaan kartu `#1E293B`, permukaan sekunder `#263449`, teks utama `#F8FAFC`, teks sekunder `#CBD5E1`, border `#334155`/`#475569`, dengan aksen merah `#D32F2F`/`#EF4444`, biru `#1565C0`/`#3B82F6`, dan amber `#F59E0B`/`#FACC15`.
+- Ikon status bar dan navigation bar menyesuaikan terang/gelap secara otomatis melalui `enableEdgeToEdge` dan `SystemBarStyle` setiap kali tema efektif berubah.
+
+### Karakter / Persona AI (v1.1.0)
+
+- Manajemen karakter disimpan lokal dan terdiri dari tiga karakter bawaan:
+  - **Default (Netral):** tanpa instruksi tambahan, tidak mengirim pesan `system`.
+  - **Teknisi & Kode:** jawaban langsung ke inti teknis, kode bersih, tanpa basa-basi.
+  - **Ringkas & Padat:** jawaban singkat terstruktur dalam poin-poin inti.
+- Tombol **+ Tambah Karakter** dengan field Nama Karakter, Deskripsi Singkat, dan Instruksi Sistem, lengkap dengan validasi, edit, dan hapus untuk karakter kustom.
+- Pemilih karakter aktif tersedia di toolbar layar utama, navigation drawer, dan halaman Pengaturan.
+- Jika karakter selain Default dipilih, aplikasi menyisipkan `{"role":"system","content":"<instruksi_karakter>"}` pada indeks pertama array `messages` di setiap request `POST {baseUrl}/chat/completions`.
+- Menghapus karakter kustom yang sedang aktif otomatis mengembalikan pilihan ke Default (Netral). Karakter bawaan tidak dapat diedit atau dihapus.
+
+### In-App Updater - GitHub Releases API (v1.1.0)
+
+- Bagian **Pembaruan Aplikasi** di Pengaturan menampilkan versi terpasang (`v1.1.0`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
+- Endpoint default: `https://api.github.com/repos/zullremote/ai-oplosan/releases/latest`.
+- Parser `UpdateParser` membaca `tag_name` (menghapus awalan `v`), membandingkan SemVer `major.minor.patch` terhadap `BuildConfig.VERSION_NAME`, menampilkan `body` sebagai changelog Markdown, dan menyaring `assets` untuk mengambil `browser_download_url` dari aset yang berakhiran `-release.apk`.
+- Jika versi lebih baru tersedia, dialog pembaruan menampilkan changelog, nama/ukuran aset, dan tombol **Unduh & Pasang**. Tombol **Nanti** menutup dialog; **Batalkan** tersedia saat unduhan berjalan.
+- Unduhan memakai OkHttp streaming ke `cacheDir/updates` dengan indikator progres `0% - 100%` (byte terunduh, total, persentase). APK divalidasi terlebih dahulu (arsip valid dan package name harus `ai.bayurizki.oplosan`).
+- Setelah unduhan selesai, aplikasi membuka **Package Installer** Android secara otomatis melalui `FileProvider` (`application/vnd.android.package-archive`). Jika izin `REQUEST_INSTALL_PACKAGES` belum diberikan, pengguna diarahkan ke layar sistem "Install unknown apps" untuk AI Oplosan, lalu pemasang paket terbuka otomatis saat kembali setelah izin diberikan.
+- Permission `android.permission.REQUEST_INSTALL_PACKAGES` ditambahkan di manifest; `file_paths.xml` mendukung `cache-path updates/` dan `files-path downloads/`.
 
 ### Waterfall Router
 
@@ -66,8 +104,8 @@ app/src/main/java/ai/bayurizki/oplosan/
 ├── OplosanApp.kt                 # Application + manual dependency container
 ├── MainActivity.kt               # Edge-to-edge host + Compose entry point
 ├── data/
-│   ├── Models.kt                 # ProviderSlot, AppSettings, ArenaModels, ProviderDefaults
-│   ├── SettingsStore.kt          # EncryptedSharedPreferences + JSON provider
+│   ├── Models.kt                 # ProviderSlot, AppSettings, ThemeMode, Persona, UpdateDefaults
+│   ├── SettingsStore.kt          # EncryptedSharedPreferences + JSON provider/persona/pengaturan
 │   ├── HealthStore.kt            # Status kesehatan slot (cooldown/kuota) + persistensi
 │   ├── Entities.kt               # SessionEntity, MessageEntity
 │   ├── ChatDao.kt                # Query Room
@@ -76,32 +114,45 @@ app/src/main/java/ai/bayurizki/oplosan/
 ├── network/
 │   ├── OpenAiParser.kt           # Parser SSE/JSON, klasifikasi HTTP error, Retry-After
 │   ├── ChatApiClient.kt          # Klien streaming OkHttp (SSE) + request JSON
+│   ├── PersonaPrompting.kt       # Penyisipan pesan system persona di indeks 0
 │   └── WaterfallRouter.kt        # Logika Oplosan, Arena Pro, health failover
 ├── media/ImageUtils.kt           # Decode/EXIF/resize/compress JPEG + Base64 data URL
+├── update/
+│   ├── UpdateParser.kt           # SemVer, parser GitHub Releases API, filter aset -release.apk
+│   ├── UpdateManager.kt          # Cek rilis + unduh APK streaming dengan progres 0-100%
+│   └── ApkInstaller.kt           # Intent Package Installer + izin unknown sources via FileProvider
 ├── ui/
 │   ├── ChatViewModel.kt          # State chat, streaming, lampiran, sesi
-│   ├── SettingsViewModel.kt      # Aksi pengaturan provider
-│   ├── OplosanAppRoot.kt         # Shell dua layar (chat + pengaturan)
-│   ├── theme/                    # Warna, tipografi, Material 3 theme
-│   ├── components/               # Top bar, bubble, Markdown, input bar, badge, logo
+│   ├── SettingsViewModel.kt      # Provider, tema, persona, state machine updater
+│   ├── OplosanAppRoot.kt         # Tema dinamis, system bar, shell chat + pengaturan
+│   ├── theme/                    # Palet terang/gelap, tipografi, Material 3 theme
+│   ├── components/               # Top bar, bubble, Markdown, input bar, PersonaSelector, badge, logo
 │   └── screens/                  # ChatScreen, DrawerContent, SettingsScreen
-└── util/Formatters.kt            # Format waktu relatif Indonesia
+└── util/Formatters.kt            # Format waktu relatif dan ukuran file
 ```
 
 Alur streaming:
 
-1. `ChatViewModel` menyimpan pesan pengguna ke Room lalu memanggil `WaterfallRouter`.
-2. Router memilih kandidat slot sesuai mode, status aktif, keberadaan API Key, dan kesehatan slot.
-3. `ChatApiClient` mengirim request streaming dan memancarkan event `Delta`/`Completed`/`Error`.
-4. Sebelum token pertama, kegagalan yang memenuhi kebijakan failover akan memperbarui `HealthStore` dan router lanjut ke kandidat berikutnya.
-5. Setelah selesai, balasan disimpan ke Room bersama metadata provider/model/mode. Draft sementara di memori digantikan oleh pesan tersimpan.
+1. `ChatViewModel` menyimpan pesan pengguna ke Room lalu memilih persona aktif dari `SettingsStore`.
+2. `PersonaPrompting` menyisipkan pesan `system` di indeks pertama jika persona bukan Default (Netral).
+3. `WaterfallRouter` memilih kandidat slot sesuai mode, status aktif, keberadaan API Key, dan kesehatan slot.
+4. `ChatApiClient` mengirim request streaming dan memancarkan event `Delta`/`Completed`/`Error`.
+5. Sebelum token pertama, kegagalan yang memenuhi kebijakan failover akan memperbarui `HealthStore` dan router lanjut ke kandidat berikutnya.
+6. Setelah selesai, balasan disimpan ke Room bersama metadata provider/model/mode.
+
+Alur updater:
+
+1. `UpdateSectionCard` memanggil `SettingsViewModel.checkForUpdates()` -> `UpdateManager.checkForUpdate()` di `Dispatchers.IO`.
+2. `UpdateParser` memvalidasi SemVer dan memilih aset `-release.apk`; hasil lebih baru membuka `UpdateDialog`.
+3. `downloadApk()` menulis ke `cacheDir/updates` sambil memperbarui state progres; setelah selesai `ApkInstaller` membuka Package Installer atau layar izin pemasangan.
+4. `LifecycleEventEffect(ON_RESUME)` memanggil `onAppResumed()` agar pemasang paket otomatis terbuka begitu izin diberikan.
 
 ## Build dan Instalasi
 
 Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi internet untuk mengunduh dependensi Gradle pertama kali.
 
 ```bash
-# Build APK debug + release, lalu salin ke folder dist/
+# Build APK debug + release bertanda tangan, lalu salin ke folder dist/
 ./build.sh
 
 # Hanya debug
@@ -117,10 +168,10 @@ Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi int
 ./build.sh clean
 ```
 
-Hasil build:
+Hasil build v1.1.0:
 
-- `dist/AI-Oplosan-1.0.0-debug.apk`
-- `dist/AI-Oplosan-1.0.0-release.apk`
+- `dist/AI-Oplosan-1.1.0-debug.apk`
+- `dist/AI-Oplosan-1.1.0-release.apk`
 - Output Gradle asli: `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`
 
 ### Signing rilis permanen
@@ -128,7 +179,8 @@ Hasil build:
 APK release ditandatangani dengan keystore permanen yang tersimpan **di luar repositori publik**:
 
 - Keystore: `~/.android-keystores/ai-oplosan-release.jks` (PKCS12, RSA 4096-bit, alias `ai-oplosan`, berlaku sampai 2054).
-- Kredensial tidak pernah di-commit. `local.properties`, `*.jks`, `*.keystore`, dan `*.p12` sudah masuk `.gitignore`.
+- Sertifikat SHA-256: `7F:BE:D3:6C:CA:9F:C6:0B:B2:D4:54:15:CC:14:8C:C3:EB:07:52:C2:7D:23:57:E8:7B:A5:44:8E:52:6E:A4:62`.
+- Kredensial tidak pernah di-commit. `local.properties`, `*.jks`, `*.keystore`, `*.p12`, dan `dist/` sudah masuk `.gitignore`.
 - `app/build.gradle.kts` membaca kredensial dari environment variable terlebih dahulu, lalu dari `local.properties`:
 
 ```properties
@@ -158,10 +210,12 @@ ANDROID_SDK_ROOT=/path/ke/android-sdk ./build.sh
 ./gradlew --no-daemon testDebugUnitTest
 ```
 
-Cakupan saat ini (18 test, semuanya lulus):
+Cakupan saat ini (35 test, semuanya lulus):
 
-- `OpenAiParserTest`: parsing delta SSE, content array, non-streaming JSON, envelope error, kebijakan status failover, `Retry-After`, pembentukan endpoint, dan request JSON teks + gambar.
-- `SettingsStoreTest`: urutan dan nilai bawaan enam slot, round-trip JSON provider (urutan, key, flag enabled, custom), model Arena, pembentukan judul sesi, dan helper lampiran.
+- `OpenAiParserTest` (11 test): parsing delta SSE, content array, non-streaming JSON, envelope error, kebijakan status failover, `Retry-After`, endpoint, dan request JSON teks + gambar.
+- `SettingsStoreTest` (12 test): enam slot bawaan, round-trip JSON provider, model Arena, judul sesi, lampiran, default v1.1.0 (tema, endpoint GitHub, tiga persona bawaan), round-trip persona kustom, fallback persona aktif, dan validasi parser persona.
+- `PersonaPromptingTest` (4 test): Default tidak menambah pesan system, persona non-default disisipkan di indeks 0, prompt kosong dilewati aman, dan serialisasi `system` sebagai string biasa pada request JSON.
+- `UpdateParserTest` (8 test): parsing `tag_name`, changelog, filter aset `-release.apk`, pemilihan aset sesuai versi tag, rilis tanpa aset, error JSON/tag, SemVer dengan awalan `v` dan suffix, perbandingan versi terhadap `1.1.0`, serta endpoint default repositori.
 
 ### Lint
 
@@ -169,34 +223,42 @@ Cakupan saat ini (18 test, semuanya lulus):
 ./gradlew --no-daemon lintDebug
 ```
 
+Hasil: 0 error.
+
 ### Verifikasi perangkat (ADB)
 
 Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario berikut:
 
-- Instalasi dan peluncuran APK debug/release, edge-to-edge status bar/navigation bar, dan penanganan keyboard (IME insets).
+- Upgrade in-place dari `v1.0.0` (versionCode 1) ke `v1.1.0` (versionCode 2) dengan keystore permanen yang sama; sertifikat APK release diverifikasi dengan `apksigner`.
+- Edge-to-edge status bar/navigation bar serta penanganan keyboard (IME insets).
 - Mode Oplosan: Gemini `429` -> OpenRouter `503` -> OpenCode `200` streaming, badge fallback tampil, status `Cooldown 429` muncul dan pulih otomatis.
-- Failover karena timeout 30 detik sebelum token pertama, termasuk tampilan status "Beralih ke ..." dan alasan kegagalan.
-- Error non-retryable `400` menampilkan kartu kesalahan, tombol Coba Lagi, dan Tutup.
+- Failover karena timeout 30 detik sebelum token pertama, termasuk tampilan status "Beralih ke ..." dan alasan kegagalan; error non-retryable `400` menampilkan kartu kesalahan dengan Coba Lagi dan Tutup.
 - Arena Pro: rotasi round-robin tiga API Key, fallback `402`/`429` -> key sehat, pemilihan model `claude-sonnet-5-5` diteruskan ke request.
 - Stop Generate menghentikan socket segera dan menyimpan jawaban parsial dengan badge `Dihentikan`.
 - Lampiran galeri 2000x1500 px terkompresi menjadi JPEG 1280 px (38 KB) dan terkirim sebagai `image_url` Base64; lampiran kamera melalui FileProvider juga berhasil.
-- Salin pesan dan salin blok kode, riwayat di drawer, pindah sesi, hapus sesi, tambah/urutkan/hapus provider custom, reset status, serta persistensi konfigurasi terenkripsi setelah aplikasi ditutup paksa.
-- Isi `shared_prefs/oplosan_secure_prefs.xml` diperiksa: API Key dan Base URL tidak muncul sebagai teks biasa.
+- Tema: Mode Terang dan Mode Gelap diterapkan langsung, ikon status/navigation bar mengikuti, dan pilihan tetap bertahan setelah aplikasi ditutup paksa. Latar gelap terverifikasi `#0F172A` dan permukaan `#1E293B`.
+- Karakter: menambah karakter kustom "Guru Sabar", mengedit, memilih lewat dropdown toolbar, menghapus karakter aktif (otomatis kembali ke Default), serta memverifikasi request mock: `system` di indeks 0 untuk karakter kustom dan "Teknisi & Kode", dan tidak ada `system` untuk Default (Netral).
+- Updater dengan mock GitHub Releases API lokal: respons versi sama (`v1.1.0` -> "sudah versi terbaru"), error HTTP 503, rilis `v1.2.0` dengan changelog dan aset `AI-Oplosan-1.2.0-release.apk`, unduhan progresif (terlihat 40% dan 85%), validasi APK, pengalihan ke layar izin "Install unknown apps" saat izin belum ada, lalu pembukaan otomatis Package Installer setelah izin diberikan. Tombol **Pasang Sekarang** juga membuka ulang pemasang paket.
+- Data mock dan pengujian dibersihkan setelah verifikasi; aplikasi rilis akhir dipasang dengan data default bersih.
 
-Pengujian failover menggunakan server mock OpenAI-compatible lokal di host yang diakses perangkat melalui `adb reverse`. Aplikasi hanya mengizinkan cleartext HTTP untuk `localhost`, `127.0.0.1`, dan `10.0.2.2`; provider remote wajib memakai HTTPS.
+Pengujian failover dan updater menggunakan server mock lokal di host yang diakses perangkat melalui `adb reverse`. Aplikasi hanya mengizinkan cleartext HTTP untuk `localhost`, `127.0.0.1`, dan `10.0.2.2`; provider remote dan endpoint update publik wajib memakai HTTPS.
 
 ## Keamanan dan Privasi
 
-- API Key, Base URL, model, mode routing, dan model Arena disimpan di `EncryptedSharedPreferences` (AES-256-GCM untuk value, AES-256-SIV untuk key, master key di Android Keystore).
+- API Key, Base URL, model, mode routing, model Arena, tema, URL endpoint update, persona, dan karakter aktif disimpan di `EncryptedSharedPreferences` (AES-256-GCM untuk value, AES-256-SIV untuk key, master key di Android Keystore).
 - API Key tidak pernah ditampilkan penuh di UI; hanya status tersimpan dan empat karakter terakhir.
 - `android:allowBackup="false"` serta `data_extraction_rules.xml` mengecualikan seluruh data aplikasi dari backup cloud dan transfer perangkat.
-- Traffic ke provider remote wajib HTTPS; pengecualian cleartext dibatasi untuk alamat loopback pengujian lokal.
-- Aplikasi hanya menghubungi Base URL provider yang dikonfigurasi pengguna; tidak ada server perantara atau telemetri.
+- Permission `REQUEST_INSTALL_PACKAGES` hanya dipakai untuk memasang APK pembaruan aplikasi sendiri; APK yang diunduh divalidasi sebagai arsip valid dengan package name `ai.bayurizki.oplosan` sebelum pemasang paket dibuka.
+- File APK pembaruan berada di cache privat aplikasi (`cacheDir/updates`) dan dibagikan ke Package Installer melalui `FileProvider` dengan `FLAG_GRANT_READ_URI_PERMISSION`.
+- Traffic ke provider remote dan endpoint update publik wajib HTTPS; pengecualian cleartext dibatasi untuk alamat loopback pengujian lokal.
+- Aplikasi hanya menghubungi Base URL provider dan URL endpoint update yang dikonfigurasi pengguna; tidak ada server perantara atau telemetri.
 
 ## Catatan Teknis
 
-- Timeout klien: connect 15 detik, read/write 30 detik. Read timeout 30 detik berfungsi sebagai batas waktu sebelum token pertama sekaligus batas jeda antar-token saat streaming.
+- Timeout klien chat: connect 15 detik, read/write 30 detik. Read timeout 30 detik berfungsi sebagai batas waktu sebelum token pertama sekaligus batas jeda antar-token saat streaming.
+- Timeout klien updater: connect 15 detik, read/write 30 detik; unduhan APK dibatalkan segera dengan `call.cancel()` bila coroutine dibatalkan.
 - Gambar dikirim ke API sebagai `{ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,..." } }`; pesan teks tanpa gambar tetap dikirim sebagai string biasa untuk kompatibilitas maksimal.
-- Riwayat yang dikirim ke provider dibatasi 40 pesan terakhir dan maksimal 6 gambar terbaru agar ukuran request tetap wajar.
-- Model dan endpoint Arena mengikuti spesifikasi aplikasi; pastikan API Key dan akses akun Anda memang mendukung model yang dipilih.
-- Dependensi utama: AGP 8.11.1, Kotlin 2.1.21, Compose BOM 2025.06.01, Room 2.7.1, OkHttp 4.12.0, Security Crypto 1.1.0, Coil tidak digunakan (preview gambar memakai loader internal).
+- Riwayat yang dikirim ke provider dibatasi 40 pesan terakhir dan maksimal 6 gambar terbaru; pesan `system` persona selalu berada di indeks pertama.
+- SemVer dibandingkan numerik per komponen (`1.10.0 > 1.9.9`); suffix pre-release/build pada tag diabaikan untuk perbandingan `major.minor.patch`.
+- Aset updater dipilih dari `assets` yang namanya berakhiran `-release.apk`; jika ada beberapa, aset yang namanya memuat versi tag lebih diprioritaskan.
+- Dependensi utama: AGP 8.11.1, Kotlin 2.1.21, Compose BOM 2025.06.01, Room 2.7.1, OkHttp 4.12.0, Security Crypto 1.1.0.

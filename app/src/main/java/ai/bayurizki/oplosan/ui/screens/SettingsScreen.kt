@@ -1,6 +1,10 @@
 package ai.bayurizki.oplosan.ui.screens
 
 import android.net.Uri
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,6 +40,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -46,14 +58,17 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,7 +95,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -92,16 +109,32 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.ArenaModels
+import ai.bayurizki.oplosan.BuildConfig
+import ai.bayurizki.oplosan.data.Persona
+import ai.bayurizki.oplosan.data.PersonaDefaults
+import ai.bayurizki.oplosan.data.PersonaDraft
+import ai.bayurizki.oplosan.data.ThemeMode
+import ai.bayurizki.oplosan.data.UpdateDefaults
 import ai.bayurizki.oplosan.data.HealthKind
 import ai.bayurizki.oplosan.data.ProviderDraft
 import ai.bayurizki.oplosan.data.ProviderGroup
 import ai.bayurizki.oplosan.data.ProviderSlot
 import ai.bayurizki.oplosan.data.SlotHealth
 import ai.bayurizki.oplosan.ui.SettingsViewModel
+import ai.bayurizki.oplosan.ui.UpdateEvent
+import ai.bayurizki.oplosan.ui.UpdateMessageKind
+import ai.bayurizki.oplosan.ui.UpdateUiState
 import ai.bayurizki.oplosan.ui.components.BrandMark
 import ai.bayurizki.oplosan.ui.components.GroupTag
+import ai.bayurizki.oplosan.ui.components.MarkdownText
+import ai.bayurizki.oplosan.ui.components.PillBadge
+import ai.bayurizki.oplosan.update.ApkInstaller
+import ai.bayurizki.oplosan.update.UpdateInfo
+import ai.bayurizki.oplosan.util.formatBytes
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBackground
@@ -118,6 +151,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
 import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
 import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -130,9 +164,38 @@ fun SettingsScreen(onBack: () -> Unit) {
     val viewModel: SettingsViewModel = viewModel()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val health by viewModel.health.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Returning from the "install unknown apps" system screen auto-opens the installer once granted.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.onAppResumed()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.updateEvents.collect { event ->
+            when (event) {
+                is UpdateEvent.LaunchInstaller -> {
+                    runCatching {
+                        context.startActivity(ApkInstaller.installIntent(context, File(event.apkPath)))
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("Tidak dapat membuka pemasang paket Android.")
+                    }
+                }
+
+                UpdateEvent.RequestInstallPermission -> {
+                    runCatching {
+                        context.startActivity(ApkInstaller.installPermissionIntent(context))
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("Tidak dapat membuka pengaturan izin pemasangan.")
+                    }
+                }
+            }
+        }
+    }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val hasActiveCooldown = health.values.any { it.kind == HealthKind.COOLDOWN_429 && it.untilMillis > now }
@@ -148,6 +211,10 @@ fun SettingsScreen(onBack: () -> Unit) {
     var editingSlot by remember { mutableStateOf<ProviderSlot?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deletingSlot by remember { mutableStateOf<ProviderSlot?>(null) }
+
+    var editingPersona by remember { mutableStateOf<Persona?>(null) }
+    var showAddPersona by remember { mutableStateOf(false) }
+    var deletingPersona by remember { mutableStateOf<Persona?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -185,6 +252,45 @@ fun SettingsScreen(onBack: () -> Unit) {
                         viewModel.resetAllHealth()
                         scope.launch { snackbarHostState.showSnackbar("Semua status kesehatan direset.") }
                     }
+                )
+            }
+
+            item(key = "theme-header") {
+                SectionHeader(
+                    title = "Tampilan",
+                    subtitle = "Pilih tema aplikasi. Perubahan langsung diterapkan dan disimpan."
+                )
+            }
+
+            item(key = "theme-selector") {
+                ThemeSelectorCard(
+                    selected = settings.themeMode,
+                    onSelect = { mode ->
+                        viewModel.setThemeMode(mode)
+                        scope.launch { snackbarHostState.showSnackbar("Tema: ${themeModeLabel(mode)}") }
+                    }
+                )
+            }
+
+            item(key = "persona-header") {
+                SectionHeader(
+                    title = "Karakter / Persona AI",
+                    subtitle = "Karakter aktif dikirim sebagai pesan system pertama di setiap request."
+                )
+            }
+
+            item(key = "persona-section") {
+                PersonaSectionCard(
+                    personas = settings.personas,
+                    activePersonaId = settings.activePersonaId,
+                    onSelect = { id ->
+                        viewModel.setActivePersona(id)
+                        val name = settings.personas.firstOrNull { it.id == id }?.name ?: "Default (Netral)"
+                        scope.launch { snackbarHostState.showSnackbar("Karakter aktif: $name") }
+                    },
+                    onAdd = { showAddPersona = true },
+                    onEdit = { persona -> editingPersona = persona },
+                    onDelete = { persona -> deletingPersona = persona }
                 )
             }
 
@@ -247,6 +353,23 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
+            item(key = "updates-header") {
+                SectionHeader(
+                    title = "Pembaruan Aplikasi",
+                    subtitle = "Periksa rilis terbaru dari GitHub Releases API."
+                )
+            }
+
+            item(key = "updates-section") {
+                UpdateSectionCard(
+                    installedVersion = BuildConfig.VERSION_NAME,
+                    endpoint = settings.updateEndpoint,
+                    onEndpointChange = viewModel::setUpdateEndpoint,
+                    state = updateState,
+                    onCheck = viewModel::checkForUpdates
+                )
+            }
+
             item(key = "security") {
                 SecurityFooter()
             }
@@ -291,7 +414,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     if (pendingDelete != null) {
         AlertDialog(
             onDismissRequest = { deletingSlot = null },
-            containerColor = OplosanWhite,
+            containerColor = OplosanSurface,
             shape = RoundedCornerShape(20.dp),
             icon = {
                 Box(
@@ -344,11 +467,116 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
         )
     }
+
+    val currentEditingPersona = editingPersona
+    if (currentEditingPersona != null) {
+        PersonaEditorDialog(
+            isEdit = true,
+            initial = PersonaDraft(
+                name = currentEditingPersona.name,
+                description = currentEditingPersona.description,
+                systemPrompt = currentEditingPersona.systemPrompt
+            ),
+            onDismiss = { editingPersona = null },
+            onSave = { draft ->
+                viewModel.updatePersona(currentEditingPersona.id, draft)
+                editingPersona = null
+                scope.launch { snackbarHostState.showSnackbar("Karakter ${draft.name} diperbarui.") }
+            }
+        )
+    }
+
+    if (showAddPersona) {
+        PersonaEditorDialog(
+            isEdit = false,
+            initial = PersonaDraft(name = "", description = "", systemPrompt = ""),
+            onDismiss = { showAddPersona = false },
+            onSave = { draft ->
+                viewModel.addPersona(draft)
+                showAddPersona = false
+                scope.launch { snackbarHostState.showSnackbar("Karakter ${draft.name} ditambahkan.") }
+            }
+        )
+    }
+
+    val pendingDeletePersona = deletingPersona
+    if (pendingDeletePersona != null) {
+        AlertDialog(
+            onDismissRequest = { deletingPersona = null },
+            containerColor = OplosanSurface,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(OplosanRedSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Hapus karakter?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = OplosanTextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "\"${pendingDeletePersona.name}\" akan dihapus permanen. Jika karakter ini sedang aktif, Default (Netral) akan digunakan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OplosanTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val name = pendingDeletePersona.name
+                        viewModel.deletePersona(pendingDeletePersona.id)
+                        deletingPersona = null
+                        scope.launch { snackbarHostState.showSnackbar("Karakter $name dihapus.") }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Hapus", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPersona = null }) {
+                    Text("Batal", color = OplosanTextSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    if (updateState.availableUpdate != null || updateState.downloading || updateState.downloadedFile != null) {
+        UpdateDialog(
+            state = updateState,
+            installedVersion = BuildConfig.VERSION_NAME,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onDownload = viewModel::downloadAndInstallUpdate,
+            onCancelDownload = viewModel::cancelDownload,
+            onInstallNow = viewModel::installDownloaded,
+            onCopyCode = { code ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("AI Oplosan", code))
+                scope.launch { snackbarHostState.showSnackbar("Blok kode disalin.") }
+            }
+        )
+    }
 }
 
 @Composable
 private fun SettingsTopBar(onBack: () -> Unit) {
-    Surface(color = OplosanWhite) {
+    Surface(color = OplosanSurface) {
         Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
                 modifier = Modifier
@@ -398,7 +626,7 @@ private fun RouterInfoCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = OplosanWhite,
+        color = OplosanSurface,
         border = BorderStroke(1.dp, OplosanBorder)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -446,7 +674,7 @@ private fun RouterInfoCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, OplosanBorderStrong),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanWhite, contentColor = OplosanTextPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanSurface, contentColor = OplosanTextPrimary),
                 contentPadding = PaddingValues(vertical = 9.dp)
             ) {
                 Icon(
@@ -598,7 +826,7 @@ private fun ProviderCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = OplosanWhite,
+        color = OplosanSurface,
         border = BorderStroke(1.dp, if (slot.enabled) OplosanBorder else OplosanBorder.copy(alpha = 0.7f))
     ) {
         Column(modifier = Modifier.padding(13.dp)) {
@@ -781,7 +1009,7 @@ private fun CardIconButton(
 private fun ArenaModelCard(selectedId: String, onSelect: (String) -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = OplosanWhite,
+        color = OplosanSurface,
         border = BorderStroke(1.dp, OplosanBorder)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -907,7 +1135,7 @@ private fun SecurityFooter() {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "AI Oplosan 1.0.0 · ai.bayurizki.oplosan",
+            text = "AI Oplosan ${BuildConfig.VERSION_NAME} · ai.bayurizki.oplosan",
             style = MaterialTheme.typography.bodySmall,
             fontSize = 10.5.sp,
             color = OplosanTextMuted,
@@ -963,7 +1191,7 @@ private fun ProviderEditorDialog(
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = OplosanWhite,
+                color = OplosanSurface,
                 shadowElevation = 14.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1101,7 +1329,7 @@ private fun ProviderEditorDialog(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, OplosanBorderStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanWhite, contentColor = OplosanTextPrimary)
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanSurface, contentColor = OplosanTextPrimary)
                         ) {
                             Text("Batal", fontWeight = FontWeight.SemiBold)
                         }
@@ -1146,4 +1374,911 @@ private fun EditorFieldLabel(text: String) {
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 2.dp, bottom = 4.dp)
     )
+}
+
+
+private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
+    ThemeMode.SYSTEM -> "Ikuti Sistem"
+    ThemeMode.LIGHT -> "Mode Terang"
+    ThemeMode.DARK -> "Mode Gelap"
+}
+
+@Composable
+private fun ThemeSelectorCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val options = listOf(
+        Triple(ThemeMode.SYSTEM, "Ikuti Sistem", Icons.Rounded.BrightnessAuto),
+        Triple(ThemeMode.LIGHT, "Mode Terang", Icons.Rounded.LightMode),
+        Triple(ThemeMode.DARK, "Mode Gelap", Icons.Rounded.DarkMode)
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (mode, label, icon) ->
+                val isSelected = mode == selected
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) OplosanBlueSoft else OplosanBackground)
+                        .border(
+                            1.dp,
+                            if (isSelected) OplosanBlue else OplosanBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelect(mode) }
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) OplosanBlue else OplosanSlateSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (isSelected) OplosanWhite else OplosanTextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isSelected) OplosanBlueDark else OplosanTextPrimary,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Tema aktif",
+                            tint = OplosanBlue,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Spacer(Modifier.height(15.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonaSectionCard(
+    personas: List<Persona>,
+    activePersonaId: String,
+    onSelect: (String) -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (Persona) -> Unit,
+    onDelete: (Persona) -> Unit
+) {
+    val active = personas.firstOrNull { it.id == activePersonaId } ?: PersonaDefaults.defaultPersona()
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(OplosanRedSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Karakter Aktif",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${active.name} · ${active.description.ifBlank { "Tanpa deskripsi." }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            personas.forEach { persona ->
+                val selected = persona.id == active.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) OplosanBlueSoft else OplosanBackground)
+                        .border(
+                            1.dp,
+                            if (selected) OplosanBlueBorder else OplosanBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelect(persona.id) }
+                        .padding(start = 4.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onSelect(persona.id) },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = OplosanBlue,
+                            unselectedColor = OplosanBorderStrong
+                        )
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = persona.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OplosanTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (persona.builtIn) "BAWAAN" else "KUSTOM",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                color = if (persona.builtIn) OplosanTextSecondary else OplosanAmberText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (persona.builtIn) OplosanSlateSoft else OplosanAmberSoft)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = persona.description.ifBlank { "Tanpa deskripsi." },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.5.sp,
+                            color = OplosanTextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!persona.builtIn) {
+                        CardIconButton(
+                            icon = Icons.Rounded.Edit,
+                            contentDescription = "Edit karakter ${persona.name}",
+                            onClick = { onEdit(persona) }
+                        )
+                        CardIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus karakter ${persona.name}",
+                            tint = OplosanRed,
+                            onClick = { onDelete(persona) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = onAdd,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
+            ) {
+                Text(
+                    text = "+ Tambah Karakter",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonaEditorDialog(
+    isEdit: Boolean,
+    initial: PersonaDraft,
+    onDismiss: () -> Unit,
+    onSave: (PersonaDraft) -> Unit
+) {
+    var name by remember { mutableStateOf(initial.name) }
+    var description by remember { mutableStateOf(initial.description) }
+    var prompt by remember { mutableStateOf(initial.systemPrompt) }
+    var attempted by remember { mutableStateOf(false) }
+
+    val nameError = name.isBlank()
+    val descriptionError = description.isBlank()
+    val promptError = prompt.isBlank()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = OplosanSurface,
+                shadowElevation = 14.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(OplosanRedSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = OplosanRed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isEdit) "Edit Karakter" else "Tambah Karakter",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = OplosanTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isEdit) "Perbarui persona kustom" else "Persona kustom dengan instruksi sistem",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OplosanTextSecondary
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup dialog",
+                                tint = OplosanTextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    EditorFieldLabel("Nama Karakter")
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Contoh: Mentor Produk") },
+                        singleLine = true,
+                        isError = attempted && nameError,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        supportingText = if (attempted && nameError) {
+                            { Text("Nama karakter wajib diisi.") }
+                        } else {
+                            null
+                        }
+                    )
+
+                    EditorFieldLabel("Deskripsi Singkat")
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Contoh: Menjawab dengan gaya mentor yang sabar") },
+                        singleLine = true,
+                        isError = attempted && descriptionError,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        supportingText = if (attempted && descriptionError) {
+                            { Text("Deskripsi singkat wajib diisi.") }
+                        } else {
+                            null
+                        }
+                    )
+
+                    EditorFieldLabel("Instruksi Sistem")
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Contoh: Jawab seperti mentor produk yang sabar, berikan langkah praktis dan contoh singkat.") },
+                        minLines = 4,
+                        maxLines = 8,
+                        isError = attempted && promptError,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        supportingText = {
+                            if (attempted && promptError) {
+                                Text("Instruksi sistem wajib diisi.")
+                            } else {
+                                Text("Dikirim sebagai pesan system pertama di setiap request.")
+                            }
+                        }
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, OplosanBorderStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = OplosanSurface,
+                                contentColor = OplosanTextPrimary
+                            )
+                        ) {
+                            Text("Batal", fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                attempted = true
+                                if (!nameError && !descriptionError && !promptError) {
+                                    onSave(
+                                        PersonaDraft(
+                                            name = name.trim(),
+                                            description = description.trim(),
+                                            systemPrompt = prompt.trim()
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (isEdit) "Simpan Perubahan" else "Simpan Karakter",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateMessageBox(message: String, kind: UpdateMessageKind) {
+    val container = when (kind) {
+        UpdateMessageKind.SUCCESS, UpdateMessageKind.INFO, UpdateMessageKind.NONE -> OplosanBlueSoft
+        UpdateMessageKind.WARNING -> OplosanAmberSoft
+        UpdateMessageKind.ERROR -> OplosanRedSoft
+    }
+    val content = when (kind) {
+        UpdateMessageKind.SUCCESS, UpdateMessageKind.INFO, UpdateMessageKind.NONE -> OplosanBlueDark
+        UpdateMessageKind.WARNING -> OplosanAmberText
+        UpdateMessageKind.ERROR -> OplosanRedDark
+    }
+    val icon = when (kind) {
+        UpdateMessageKind.SUCCESS -> Icons.Rounded.CheckCircle
+        UpdateMessageKind.WARNING -> Icons.Rounded.WarningAmber
+        UpdateMessageKind.ERROR -> Icons.Rounded.ErrorOutline
+        UpdateMessageKind.INFO, UpdateMessageKind.NONE -> Icons.Rounded.CloudDownload
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(container)
+            .padding(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(16.dp)
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = content,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun UpdateSectionCard(
+    installedVersion: String,
+    endpoint: String,
+    onEndpointChange: (String) -> Unit,
+    state: UpdateUiState,
+    onCheck: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(OplosanBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pembaruan Aplikasi",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Versi terpasang: v$installedVersion",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                PillBadge(
+                    text = "v$installedVersion",
+                    containerColor = OplosanBlueSoft,
+                    contentColor = OplosanBlueDark,
+                    icon = Icons.Rounded.CheckCircle
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = onEndpointChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("URL Endpoint Update") },
+                placeholder = { Text(UpdateDefaults.DEFAULT_ENDPOINT) },
+                minLines = 2,
+                maxLines = 3,
+                textStyle = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = OplosanTextPrimary
+                ),
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                supportingText = {
+                    Text("Default mengarah ke rilis terbaru repositori GitHub ai-oplosan. Endpoint tetap bisa diedit.")
+                }
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = onCheck,
+                enabled = !state.checking && !state.downloading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = OplosanRed,
+                    contentColor = OplosanWhite,
+                    disabledContainerColor = OplosanBorder,
+                    disabledContentColor = OplosanTextMuted
+                )
+            ) {
+                if (state.checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = OplosanWhite,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Memeriksa...", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cek Pembaruan", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            val message = state.cardMessage
+            if (message != null) {
+                Spacer(Modifier.height(10.dp))
+                UpdateMessageBox(message = message, kind = state.cardMessageKind)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateDialog(
+    state: UpdateUiState,
+    installedVersion: String,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallNow: () -> Unit,
+    onCopyCode: (String) -> Unit
+) {
+    val info: UpdateInfo = state.availableUpdate ?: return
+    val downloading = state.downloading
+    val downloaded = state.downloadedFile != null
+    val error = state.dialogError
+
+    Dialog(
+        onDismissRequest = { if (!downloading) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = OplosanSurface,
+                shadowElevation = 14.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OplosanRedSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                tint = OplosanRed,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pembaruan Tersedia",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = OplosanTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "v${info.versionLabel} · terpasang v$installedVersion",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OplosanTextSecondary
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (!downloading) onDismiss() },
+                            enabled = !downloading,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup dialog pembaruan",
+                                tint = OplosanTextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "CATATAN RILIS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OplosanTextSecondary,
+                        letterSpacing = 0.7.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = OplosanBackground,
+                        border = BorderStroke(1.dp, OplosanBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 210.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            if (info.changelog.isBlank()) {
+                                Text(
+                                    text = "Tidak ada catatan rilis untuk versi ini.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = OplosanTextSecondary
+                                )
+                            } else {
+                                MarkdownText(
+                                    text = info.changelog,
+                                    textColor = OplosanTextPrimary,
+                                    onCopyCode = onCopyCode
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    val asset = info.asset
+                    if (asset != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(OplosanSlateSoft)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = OplosanBlue,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = asset.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OplosanTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("APK rilis")
+                                        if (asset.sizeBytes > 0L) append(" · ${formatBytes(asset.sizeBytes)}")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    color = OplosanTextSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        UpdateMessageBox(
+                            message = "Rilis v${info.versionLabel} tidak menyertakan aset -release.apk yang dapat dipasang.",
+                            kind = UpdateMessageKind.WARNING
+                        )
+                    }
+
+                    if (downloading) {
+                        Spacer(Modifier.height(12.dp))
+                        if (state.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { state.progress / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = OplosanRed,
+                                trackColor = OplosanBorder
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = OplosanRed,
+                                trackColor = OplosanBorder
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Mengunduh pembaruan...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OplosanTextSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${state.progress}%",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = OplosanRed
+                            )
+                        }
+                        Text(
+                            text = buildString {
+                                if (state.downloadedBytes > 0L) append(formatBytes(state.downloadedBytes))
+                                if (state.totalBytes > 0L) {
+                                    if (state.downloadedBytes > 0L) append(" dari ")
+                                    append(formatBytes(state.totalBytes))
+                                }
+                                if (isEmpty()) append("Menyiapkan unduhan...")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = OplosanTextSecondary
+                        )
+                    }
+
+                    if (downloaded && !downloading) {
+                        Spacer(Modifier.height(12.dp))
+                        UpdateMessageBox(
+                            message = if (state.awaitingInstallPermission) {
+                                "Unduhan selesai. Izinkan pemasangan dari AI Oplosan di Pengaturan Android, lalu kembali ke aplikasi ini untuk membuka pemasang paket secara otomatis."
+                            } else {
+                                "Unduhan selesai. Membuka pemasang paket Android..."
+                            },
+                            kind = if (state.awaitingInstallPermission) UpdateMessageKind.WARNING else UpdateMessageKind.SUCCESS
+                        )
+                    }
+
+                    if (error != null) {
+                        Spacer(Modifier.height(12.dp))
+                        UpdateMessageBox(message = error, kind = UpdateMessageKind.ERROR)
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when {
+                            downloading -> {
+                                OutlinedButton(
+                                    onClick = onCancelDownload,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, OplosanBorderStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = OplosanSurface,
+                                        contentColor = OplosanTextPrimary
+                                    )
+                                ) {
+                                    Text("Batalkan", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            downloaded -> {
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, OplosanBorderStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = OplosanSurface,
+                                        contentColor = OplosanTextPrimary
+                                    )
+                                ) {
+                                    Text("Tutup", fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = onInstallNow,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Pasang Sekarang",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, OplosanBorderStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = OplosanSurface,
+                                        contentColor = OplosanTextPrimary
+                                    )
+                                ) {
+                                    Text("Nanti", fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = onDownload,
+                                    enabled = info.asset != null,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (error != null) "Coba Unduh Lagi" else "Unduh & Pasang",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
