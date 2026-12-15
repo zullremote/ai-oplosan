@@ -1,0 +1,1149 @@
+package ai.bayurizki.oplosan.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ai.bayurizki.oplosan.data.ArenaModels
+import ai.bayurizki.oplosan.data.HealthKind
+import ai.bayurizki.oplosan.data.ProviderDraft
+import ai.bayurizki.oplosan.data.ProviderGroup
+import ai.bayurizki.oplosan.data.ProviderSlot
+import ai.bayurizki.oplosan.data.SlotHealth
+import ai.bayurizki.oplosan.ui.SettingsViewModel
+import ai.bayurizki.oplosan.ui.components.BrandMark
+import ai.bayurizki.oplosan.ui.components.GroupTag
+import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
+import ai.bayurizki.oplosan.ui.theme.OplosanBackground
+import ai.bayurizki.oplosan.ui.theme.OplosanBlue
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueBorder
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueDark
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanBorder
+import ai.bayurizki.oplosan.ui.theme.OplosanBorderStrong
+import ai.bayurizki.oplosan.ui.theme.OplosanRed
+import ai.bayurizki.oplosan.ui.theme.OplosanRedDark
+import ai.bayurizki.oplosan.ui.theme.OplosanRedSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanTextMuted
+import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
+import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanWhite
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private enum class DisplayStatus { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNCONFIGURED }
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val viewModel: SettingsViewModel = viewModel()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val health by viewModel.health.collectAsStateWithLifecycle()
+
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val hasActiveCooldown = health.values.any { it.kind == HealthKind.COOLDOWN_429 && it.untilMillis > now }
+    LaunchedEffect(hasActiveCooldown) {
+        if (hasActiveCooldown) {
+            while (isActive) {
+                delay(1000L)
+                now = System.currentTimeMillis()
+            }
+        }
+    }
+
+    var editingSlot by remember { mutableStateOf<ProviderSlot?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var deletingSlot by remember { mutableStateOf<ProviderSlot?>(null) }
+
+    BackHandler(onBack = onBack)
+
+    val providers = settings.providers
+    val activeCount = providers.count { it.enabled }
+    val readyCount = providers.count { slot ->
+        slot.isEligible && effectiveHealth(health, slot.id, now).kind == HealthKind.READY
+    }
+    val issueCount = providers.count { slot ->
+        val configured = !(slot.builtIn && slot.apiKey.isBlank())
+        configured && effectiveHealth(health, slot.id, now).kind != HealthKind.READY
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = OplosanBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = { SettingsTopBar(onBack = onBack) },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item(key = "router-info") {
+                RouterInfoCard(
+                    activeCount = activeCount,
+                    readyCount = readyCount,
+                    issueCount = issueCount,
+                    onResetAll = {
+                        viewModel.resetAllHealth()
+                        scope.launch { snackbarHostState.showSnackbar("Semua status kesehatan direset.") }
+                    }
+                )
+            }
+
+            item(key = "providers-header") {
+                SectionHeader(
+                    title = "Slot Provider",
+                    subtitle = "Urutkan dengan panah. Slot teratas dicoba lebih dulu."
+                )
+            }
+
+            itemsIndexed(
+                items = providers,
+                key = { _, slot -> slot.id }
+            ) { index, slot ->
+                ProviderCard(
+                    index = index,
+                    total = providers.size,
+                    slot = slot,
+                    healthMap = health,
+                    now = now,
+                    onToggle = { enabled -> viewModel.setEnabled(slot.id, enabled) },
+                    onMoveUp = { viewModel.moveProvider(slot.id, -1) },
+                    onMoveDown = { viewModel.moveProvider(slot.id, +1) },
+                    onReset = {
+                        viewModel.resetHealth(slot.id)
+                        scope.launch { snackbarHostState.showSnackbar("Status ${slot.label} direset.") }
+                    },
+                    onEdit = { editingSlot = slot },
+                    onDelete = { deletingSlot = slot }
+                )
+            }
+
+            item(key = "add-custom") {
+                Button(
+                    onClick = { showAddDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
+                ) {
+                    Text(
+                        text = "+ Tambah Provider Custom",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            item(key = "arena-models") {
+                ArenaModelCard(
+                    selectedId = settings.arenaModel,
+                    onSelect = { modelId ->
+                        viewModel.setArenaModel(modelId)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Model Arena Pro: ${ArenaModels.find(modelId).name}")
+                        }
+                    }
+                )
+            }
+
+            item(key = "security") {
+                SecurityFooter()
+            }
+        }
+    }
+
+    val currentEditing = editingSlot
+    if (currentEditing != null) {
+        ProviderEditorDialog(
+            isEdit = true,
+            initial = ProviderDraft(
+                label = currentEditing.label,
+                baseUrl = currentEditing.baseUrl,
+                apiKey = "",
+                model = currentEditing.model
+            ),
+            hasStoredKey = currentEditing.apiKey.isNotBlank(),
+            onDismiss = { editingSlot = null },
+            onSave = { draft ->
+                viewModel.updateProvider(currentEditing.id, draft)
+                editingSlot = null
+                scope.launch { snackbarHostState.showSnackbar("Provider ${draft.label} diperbarui.") }
+            }
+        )
+    }
+
+    if (showAddDialog) {
+        ProviderEditorDialog(
+            isEdit = false,
+            initial = ProviderDraft(label = "", baseUrl = "", apiKey = "", model = ""),
+            hasStoredKey = false,
+            onDismiss = { showAddDialog = false },
+            onSave = { draft ->
+                viewModel.addCustom(draft)
+                showAddDialog = false
+                scope.launch { snackbarHostState.showSnackbar("Provider custom ditambahkan.") }
+            }
+        )
+    }
+
+    val pendingDelete = deletingSlot
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deletingSlot = null },
+            containerColor = OplosanWhite,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(OplosanRedSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Hapus provider custom?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = OplosanTextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "\"${pendingDelete.label}\" akan dihapus dari daftar waterfall beserta API Key tersimpannya.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OplosanTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val label = pendingDelete.label
+                        viewModel.deleteCustom(pendingDelete.id)
+                        deletingSlot = null
+                        scope.launch { snackbarHostState.showSnackbar("Provider $label dihapus.") }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Hapus", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSlot = null }) {
+                    Text("Batal", color = OplosanTextSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsTopBar(onBack: () -> Unit) {
+    Surface(color = OplosanWhite) {
+        Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 4.dp, vertical = 0.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = OplosanTextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pengaturan",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = OplosanTextPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Provider, urutan & status",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = OplosanTextSecondary,
+                        maxLines = 1
+                    )
+                }
+                BrandMark(size = 28.dp)
+                Spacer(Modifier.width(12.dp))
+            }
+            HorizontalDivider(color = OplosanBorder)
+        }
+    }
+}
+
+@Composable
+private fun RouterInfoCard(
+    activeCount: Int,
+    readyCount: Int,
+    issueCount: Int,
+    onResetAll: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanWhite,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(OplosanBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.AltRoute,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Waterfall Router",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = OplosanTextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Slot dicoba berurutan dari atas. Gagal karena 401, 402, 403, 429, 5xx, atau timeout sebelum token pertama otomatis dialihkan ke slot berikutnya.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatBox(label = "Aktif", value = activeCount, valueColor = OplosanBlueDark, containerColor = OplosanBlueSoft)
+                StatBox(label = "Siap", value = readyCount, valueColor = OplosanBlueDark, containerColor = OplosanBlueSoft)
+                StatBox(label = "Bermasalah", value = issueCount, valueColor = OplosanRedDark, containerColor = OplosanRedSoft)
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onResetAll,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, OplosanBorderStrong),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanWhite, contentColor = OplosanTextPrimary),
+                contentPadding = PaddingValues(vertical = 9.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Reset Semua Status", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.StatBox(
+    label: String,
+    value: Int,
+    valueColor: Color,
+    containerColor: Color
+) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(containerColor)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = value.toString(),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = valueColor
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 10.5.sp,
+            color = valueColor.copy(alpha = 0.85f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, subtitle: String) {
+    Column(modifier = Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = OplosanTextPrimary
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = OplosanTextSecondary
+        )
+    }
+}
+
+private fun effectiveHealth(health: Map<String, SlotHealth>, id: String, now: Long): SlotHealth {
+    val stored = health[id] ?: return SlotHealth()
+    if (stored.kind == HealthKind.COOLDOWN_429 && now >= stored.untilMillis) return SlotHealth()
+    return stored
+}
+
+@Composable
+private fun ProviderCard(
+    index: Int,
+    total: Int,
+    slot: ProviderSlot,
+    healthMap: Map<String, SlotHealth>,
+    now: Long,
+    onToggle: (Boolean) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onReset: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val effective = effectiveHealth(healthMap, slot.id, now)
+    val displayStatus = when {
+        slot.builtIn && slot.apiKey.isBlank() -> DisplayStatus.UNCONFIGURED
+        effective.kind == HealthKind.COOLDOWN_429 -> DisplayStatus.COOLDOWN_429
+        effective.kind == HealthKind.QUOTA_EXHAUSTED -> DisplayStatus.QUOTA_EXHAUSTED
+        else -> DisplayStatus.READY
+    }
+    val remainingSeconds = if (displayStatus == DisplayStatus.COOLDOWN_429) {
+        ((effective.untilMillis - now + 999L) / 1000L).coerceAtLeast(1L)
+    } else {
+        0L
+    }
+
+    val statusText = when (displayStatus) {
+        DisplayStatus.READY -> "Siap"
+        DisplayStatus.COOLDOWN_429 -> if (remainingSeconds > 0) "Cooldown 429 · ${remainingSeconds} dtk" else "Cooldown 429"
+        DisplayStatus.QUOTA_EXHAUSTED -> "Kuota Habis"
+        DisplayStatus.UNCONFIGURED -> "Belum Ada API Key"
+    }
+    val statusContainer = when (displayStatus) {
+        DisplayStatus.READY -> OplosanBlueSoft
+        DisplayStatus.COOLDOWN_429 -> OplosanAmberSoft
+        DisplayStatus.QUOTA_EXHAUSTED -> OplosanRedSoft
+        DisplayStatus.UNCONFIGURED -> OplosanSlateSoft
+    }
+    val statusContent = when (displayStatus) {
+        DisplayStatus.READY -> OplosanBlueDark
+        DisplayStatus.COOLDOWN_429 -> OplosanAmberText
+        DisplayStatus.QUOTA_EXHAUSTED -> OplosanRedDark
+        DisplayStatus.UNCONFIGURED -> OplosanTextSecondary
+    }
+    val statusIcon = when (displayStatus) {
+        DisplayStatus.READY -> Icons.Rounded.CheckCircle
+        DisplayStatus.COOLDOWN_429 -> Icons.Rounded.Timer
+        DisplayStatus.QUOTA_EXHAUSTED -> Icons.Rounded.Block
+        DisplayStatus.UNCONFIGURED -> Icons.Rounded.Key
+    }
+
+    val keyStatus = when {
+        slot.apiKey.isNotBlank() -> {
+            val suffix = if (slot.apiKey.length > 4) "****${slot.apiKey.takeLast(4)}" else "****"
+            "API Key tersimpan ($suffix)"
+        }
+        slot.builtIn -> "API Key belum diisi"
+        else -> "Tanpa API Key (custom)"
+    }
+
+    val hint = when {
+        !slot.enabled -> "Nonaktif · tidak dicoba router"
+        displayStatus == DisplayStatus.COOLDOWN_429 -> "Otomatis pulih saat cooldown berakhir"
+        displayStatus == DisplayStatus.QUOTA_EXHAUSTED -> "Tekan reset untuk mencoba lagi"
+        displayStatus == DisplayStatus.UNCONFIGURED -> "Isi API Key lewat tombol edit"
+        else -> "Siap digunakan"
+    }
+
+    val priorityContainer = when (slot.group) {
+        ProviderGroup.FREE -> OplosanBlueSoft
+        ProviderGroup.ARENA -> OplosanRedSoft
+        ProviderGroup.CUSTOM -> OplosanAmberSoft
+    }
+    val priorityContent = when (slot.group) {
+        ProviderGroup.FREE -> OplosanBlueDark
+        ProviderGroup.ARENA -> OplosanRedDark
+        ProviderGroup.CUSTOM -> OplosanAmberText
+    }
+    val switchTrack = if (slot.group == ProviderGroup.ARENA) OplosanBlue else OplosanRed
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanWhite,
+        border = BorderStroke(1.dp, if (slot.enabled) OplosanBorder else OplosanBorder.copy(alpha = 0.7f))
+    ) {
+        Column(modifier = Modifier.padding(13.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(priorityContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "#${index + 1}",
+                        color = priorityContent,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = slot.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (slot.enabled) OplosanTextPrimary else OplosanTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GroupTag(group = slot.group)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Model: ${slot.model}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = OplosanBlueDark,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = slot.baseUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 10.5.sp,
+                        color = OplosanTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Switch(
+                    checked = slot.enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OplosanWhite,
+                        checkedTrackColor = switchTrack,
+                        checkedBorderColor = switchTrack,
+                        uncheckedThumbColor = OplosanWhite,
+                        uncheckedTrackColor = OplosanBorderStrong,
+                        uncheckedBorderColor = OplosanBorderStrong
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(statusContainer)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = null,
+                        tint = statusContent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusContent,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = keyStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = OplosanTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = OplosanBorder)
+            Row(
+                modifier = Modifier.padding(top = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 10.5.sp,
+                    color = OplosanTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                CardIconButton(
+                    icon = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Naikkan prioritas ${slot.label}",
+                    enabled = index > 0,
+                    onClick = onMoveUp
+                )
+                CardIconButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Turunkan prioritas ${slot.label}",
+                    enabled = index < total - 1,
+                    onClick = onMoveDown
+                )
+                CardIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Reset status ${slot.label}",
+                    enabled = effective.kind != HealthKind.READY,
+                    tint = if (effective.kind != HealthKind.READY) OplosanRed else OplosanTextMuted,
+                    onClick = onReset
+                )
+                CardIconButton(
+                    icon = Icons.Rounded.Edit,
+                    contentDescription = "Edit ${slot.label}",
+                    onClick = onEdit
+                )
+                if (!slot.builtIn) {
+                    CardIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Hapus ${slot.label}",
+                        tint = OplosanRed,
+                        onClick = onDelete
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = OplosanTextSecondary
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(34.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else OplosanBorderStrong,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun ArenaModelCard(selectedId: String, onSelect: (String) -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanWhite,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(OplosanBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WorkspacePremium,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Model Arena Pro",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Dipakai saat mode Arena Pro aktif. Permintaan dirotasi bergiliran ke pool Arena Key 1-3 yang sehat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            ArenaModels.ALL.forEach { model ->
+                val selected = model.id == selectedId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) OplosanBlueSoft else OplosanBackground)
+                        .border(
+                            1.dp,
+                            if (selected) OplosanBlueBorder else OplosanBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelect(model.id) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onSelect(model.id) },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = OplosanBlue,
+                            unselectedColor = OplosanBorderStrong
+                        )
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = model.id,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) OplosanBlueDark else OplosanTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${model.name} · ${model.description}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = OplosanTextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityFooter() {
+    Column {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = OplosanSlateSoft
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = OplosanBlue,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Keamanan API Key",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "API Key disimpan terenkripsi di perangkat dengan EncryptedSharedPreferences dan hanya dikirim ke Base URL provider terkait. Aplikasi tidak mengirim data ke server lain.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = OplosanTextSecondary,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "AI Oplosan 1.0.0 · ai.bayurizki.oplosan",
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 10.5.sp,
+            color = OplosanTextMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+private fun validateBaseUrl(raw: String): String? {
+    val value = raw.trim()
+    if (value.isEmpty()) return "Base URL wajib diisi."
+    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return "Format URL tidak valid."
+    val scheme = uri.scheme?.lowercase()
+    val host = uri.host?.lowercase()
+    if (scheme != "https" && scheme != "http") return "URL harus diawali https:// atau http://"
+    if (host.isNullOrBlank()) return "Host URL tidak valid."
+    if (scheme == "http" && host !in setOf("localhost", "127.0.0.1", "10.0.2.2")) {
+        return "Gunakan https://. http:// hanya diizinkan untuk localhost."
+    }
+    return null
+}
+
+@Composable
+private fun ProviderEditorDialog(
+    isEdit: Boolean,
+    initial: ProviderDraft,
+    hasStoredKey: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (ProviderDraft) -> Unit
+) {
+    var label by remember { mutableStateOf(initial.label) }
+    var baseUrl by remember { mutableStateOf(initial.baseUrl) }
+    var apiKey by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf(initial.model) }
+    var keyVisible by remember { mutableStateOf(false) }
+    var attempted by remember { mutableStateOf(false) }
+
+    val urlError = validateBaseUrl(baseUrl)
+    val labelError = label.isBlank()
+    val modelError = model.isBlank()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = OplosanWhite,
+                shadowElevation = 14.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BrandMark(size = 32.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isEdit) "Edit Provider" else "Tambah Provider Custom",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = OplosanTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isEdit) "Perbarui koneksi & kredensial slot" else "Endpoint OpenAI-compatible",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OplosanTextSecondary
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup dialog",
+                                tint = OplosanTextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    EditorFieldLabel("Label")
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { label = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Contoh: Server Lokal") },
+                        singleLine = true,
+                        isError = attempted && labelError,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        supportingText = if (attempted && labelError) {
+                            { Text("Label wajib diisi.") }
+                        } else {
+                            null
+                        }
+                    )
+
+                    EditorFieldLabel("Base URL")
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("https://api.example.com/v1") },
+                        singleLine = true,
+                        isError = attempted && urlError != null,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                        supportingText = {
+                            if (attempted && urlError != null) {
+                                Text(urlError)
+                            } else {
+                                Text("Path /chat/completions ditambahkan otomatis.")
+                            }
+                        }
+                    )
+
+                    EditorFieldLabel("API Key")
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = {
+                            Text(
+                                if (isEdit && hasStoredKey) "Kosongkan untuk mempertahankan API Key"
+                                else if (isEdit) "Belum ada API Key tersimpan"
+                                else "Opsional untuk server lokal"
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                        trailingIcon = {
+                            IconButton(onClick = { keyVisible = !keyVisible }) {
+                                Icon(
+                                    imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (keyVisible) "Sembunyikan API Key" else "Tampilkan API Key",
+                                    tint = OplosanTextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        supportingText = {
+                            Text(
+                                when {
+                                    isEdit && hasStoredKey -> "Biarkan kosong untuk mempertahankan API Key yang tersimpan."
+                                    isEdit -> "Belum ada API Key tersimpan. Isi untuk mengaktifkan provider ini."
+                                    else -> "API Key disimpan terenkripsi di perangkat."
+                                }
+                            )
+                        }
+                    )
+
+                    EditorFieldLabel("Model ID")
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("nama-model") },
+                        singleLine = true,
+                        isError = attempted && modelError,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                        supportingText = if (attempted && modelError) {
+                            { Text("Model ID wajib diisi.") }
+                        } else {
+                            null
+                        }
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, OplosanBorderStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = OplosanWhite, contentColor = OplosanTextPrimary)
+                        ) {
+                            Text("Batal", fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                attempted = true
+                                val validUrl = validateBaseUrl(baseUrl)
+                                if (!labelError && !modelError && validUrl == null) {
+                                    onSave(
+                                        ProviderDraft(
+                                            label = label.trim(),
+                                            baseUrl = baseUrl.trim().trimEnd('/'),
+                                            apiKey = apiKey.trim(),
+                                            model = model.trim()
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
+                        ) {
+                            Text(
+                                text = if (isEdit) "Simpan Perubahan" else "Simpan Provider",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorFieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = OplosanTextPrimary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 2.dp, bottom = 4.dp)
+    )
+}

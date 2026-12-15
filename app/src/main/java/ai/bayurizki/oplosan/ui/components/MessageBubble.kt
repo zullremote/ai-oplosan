@@ -1,0 +1,497 @@
+package ai.bayurizki.oplosan.ui.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.bayurizki.oplosan.data.ChatRepository
+import ai.bayurizki.oplosan.data.MessageEntity
+import ai.bayurizki.oplosan.data.MessageRole
+import ai.bayurizki.oplosan.data.MessageStatus
+import ai.bayurizki.oplosan.data.ResponseMeta
+import ai.bayurizki.oplosan.data.RoutingMode
+import ai.bayurizki.oplosan.ui.ChatDraft
+import ai.bayurizki.oplosan.ui.DraftPhase
+import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
+import ai.bayurizki.oplosan.ui.theme.OplosanBlue
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueDark
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanBorder
+import ai.bayurizki.oplosan.ui.theme.OplosanRed
+import ai.bayurizki.oplosan.ui.theme.OplosanRedBorder
+import ai.bayurizki.oplosan.ui.theme.OplosanRedDark
+import ai.bayurizki.oplosan.ui.theme.OplosanRedSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanTextPrimary
+import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
+import ai.bayurizki.oplosan.ui.theme.OplosanWhite
+
+private val AiBubbleShape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+private val UserBubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+
+@Composable
+fun MessageBubble(
+    message: MessageEntity,
+    onCopy: (text: String, label: String) -> Unit
+) {
+    if (message.role == MessageRole.USER) {
+        UserMessageBubble(message = message, onCopy = onCopy)
+    } else {
+        val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
+        val meta = remember(message.providerLabel, message.model, message.mode, message.fallback) {
+            val label = message.providerLabel
+            val model = message.model
+            if (label != null && model != null) {
+                ResponseMeta(
+                    providerId = message.providerId.orEmpty(),
+                    providerLabel = label,
+                    model = model,
+                    mode = runCatching { RoutingMode.valueOf(message.mode.orEmpty()) }.getOrDefault(RoutingMode.OPLOSAN),
+                    fallback = message.fallback
+                )
+            } else {
+                null
+            }
+        }
+        AssistantBubble(
+            text = message.content,
+            meta = meta,
+            status = message.status,
+            attachments = attachments,
+            onCopy = onCopy
+        )
+    }
+}
+
+@Composable
+private fun UserMessageBubble(message: MessageEntity, onCopy: (String, String) -> Unit) {
+    val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 316.dp)) {
+            Surface(
+                shape = UserBubbleShape,
+                color = OplosanBlue
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    if (attachments.isNotEmpty()) {
+                        AttachmentGrid(paths = attachments)
+                        if (message.content.isNotBlank()) Spacer(Modifier.height(8.dp))
+                    }
+                    if (message.content.isNotBlank()) {
+                        Text(
+                            text = message.content,
+                            color = OplosanWhite,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
+            }
+            if (message.content.isNotBlank()) {
+                IconButton(
+                    onClick = { onCopy(message.content, "Pesan disalin") },
+                    modifier = Modifier
+                        .padding(top = 1.dp, end = 2.dp)
+                        .size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Salin pesan",
+                        tint = OplosanTextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentGrid(paths: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        paths.chunked(2).forEach { rowPaths ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                rowPaths.forEach { path ->
+                    val width = if (paths.size == 1) 196.dp else 116.dp
+                    FileImage(
+                        path = path,
+                        modifier = Modifier
+                            .size(width = width, height = 96.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                        contentDescription = "Gambar terlampir"
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantBubble(
+    text: String,
+    meta: ResponseMeta?,
+    status: String,
+    attachments: List<String>,
+    onCopy: (String, String) -> Unit
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        BrandMark(size = 26.dp, modifier = Modifier.padding(top = 2.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Surface(
+                shape = AiBubbleShape,
+                color = OplosanWhite,
+                border = BorderStroke(1.dp, OplosanBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    if (attachments.isNotEmpty()) {
+                        AttachmentGrid(paths = attachments)
+                        if (text.isNotBlank()) Spacer(Modifier.height(8.dp))
+                    }
+                    if (text.isNotBlank()) {
+                        MarkdownText(
+                            text = text,
+                            onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
+                        )
+                    }
+                    if (meta != null) {
+                        if (text.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = OplosanBorder)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        ProviderBadge(meta = meta)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (text.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCopy(text, "Pesan disalin") },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Salin pesan",
+                            tint = OplosanTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                if (status == MessageStatus.STOPPED) {
+                    PillBadge(
+                        text = "Dihentikan",
+                        containerColor = OplosanAmberSoft,
+                        contentColor = OplosanAmberText,
+                        icon = Icons.Rounded.Stop
+                    )
+                } else if (status == MessageStatus.PARTIAL) {
+                    PillBadge(
+                        text = "Terputus",
+                        containerColor = OplosanAmberSoft,
+                        contentColor = OplosanAmberText,
+                        icon = Icons.Rounded.WarningAmber
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Small badge inside an AI bubble showing which provider and model answered. */
+@Composable
+fun ProviderBadge(meta: ResponseMeta, modifier: Modifier = Modifier) {
+    val arena = meta.mode == RoutingMode.ARENA_PRO
+    val container = if (meta.fallback) OplosanAmberSoft else OplosanBlueSoft
+    val content = if (meta.fallback) OplosanAmberText else OplosanBlueDark
+    val icon = if (arena) Icons.Rounded.WorkspacePremium else Icons.AutoMirrored.Rounded.AltRoute
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(container)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = buildString {
+                    append(meta.providerLabel)
+                    if (meta.fallback) append("  ·  FALLBACK")
+                },
+                color = content,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = meta.model,
+                color = content.copy(alpha = 0.85f),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Assistant draft bubble for routing, streaming, completed-pending and error phases. */
+@Composable
+fun DraftBubble(
+    draft: ChatDraft,
+    onCopy: (String, String) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        BrandMark(size = 26.dp, modifier = Modifier.padding(top = 2.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            when (draft.phase) {
+                DraftPhase.ERROR -> ErrorBubble(draft = draft, onRetry = onRetry, onDismiss = onDismiss, onCopy = onCopy)
+
+                DraftPhase.ROUTING -> Surface(
+                    shape = AiBubbleShape,
+                    color = OplosanWhite,
+                    border = BorderStroke(1.dp, OplosanBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            color = OplosanRed,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (draft.attemptNumber > 1) {
+                                    "Beralih ke ${draft.attemptLabel ?: "provider berikutnya"}..."
+                                } else {
+                                    "Menghubungkan ke ${draft.attemptLabel ?: "provider"}..."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OplosanTextPrimary
+                            )
+                            val note = draft.lastFailure
+                            if (note != null) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Setelah $note",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OplosanAmberText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (draft.totalCandidates > 1) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Mode Oplosan · slot ${draft.attemptNumber} dari ${draft.totalCandidates}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OplosanTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DraftPhase.STREAMING, DraftPhase.COMPLETED -> Surface(
+                    shape = AiBubbleShape,
+                    color = OplosanWhite,
+                    border = BorderStroke(1.dp, OplosanBorder)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        MarkdownText(
+                            text = draft.text,
+                            onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
+                        )
+                        if (draft.phase == DraftPhase.STREAMING) {
+                            Spacer(Modifier.height(4.dp))
+                            StreamingCursor()
+                        }
+                        val meta = draft.meta
+                        if (meta != null) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = OplosanBorder)
+                            Spacer(Modifier.height(8.dp))
+                            ProviderBadge(meta = meta)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamingCursor() {
+    val transition = rememberInfiniteTransition(label = "streaming-cursor")
+    val alpha by transition.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 520), repeatMode = RepeatMode.Reverse),
+        label = "cursor-alpha"
+    )
+    Box(
+        modifier = Modifier
+            .width(8.dp)
+            .height(16.dp)
+            .alpha(alpha)
+            .clip(RoundedCornerShape(2.dp))
+            .background(OplosanRed)
+    )
+}
+
+@Composable
+private fun ErrorBubble(
+    draft: ChatDraft,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    onCopy: (String, String) -> Unit
+) {
+    Surface(
+        shape = AiBubbleShape,
+        color = OplosanWhite,
+        border = BorderStroke(1.dp, OplosanRedBorder)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(OplosanRedSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Balasan gagal dimuat",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OplosanTextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (draft.attemptLabel != null) {
+                        Text(
+                            text = "Provider terakhir: ${draft.attemptLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OplosanTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            if (draft.text.isNotBlank()) {
+                MarkdownText(
+                    text = draft.text,
+                    onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Text(
+                text = draft.errorMessage ?: "Terjadi kesalahan yang tidak diketahui.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = OplosanTextPrimary
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Coba Lagi", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "Tutup",
+                        color = OplosanTextSecondary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}

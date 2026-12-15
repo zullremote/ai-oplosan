@@ -1,0 +1,143 @@
+package ai.bayurizki.oplosan.data
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
+import java.io.File
+import java.util.UUID
+
+/** Local conversation storage backed by Room/SQLite, plus attachment file cleanup. */
+class ChatRepository(private val db: OplosanDatabase) {
+    private val dao = db.chatDao()
+
+    fun observeSessions(): Flow<List<SessionEntity>> = dao.observeSessions()
+
+    fun observeMessages(sessionId: String): Flow<List<MessageEntity>> = dao.observeMessages(sessionId)
+
+    suspend fun latestSessionId(): String? = dao.latestSession()?.id
+
+    suspend fun getMessages(sessionId: String): List<MessageEntity> = dao.getMessages(sessionId)
+
+    suspend fun sessionExists(sessionId: String): Boolean = dao.sessionExists(sessionId)
+
+    /** Creates a session and inserts its first user message atomically. Returns the new session id. */
+    suspend fun createSessionWithFirstMessage(
+        sessionId: String,
+        title: String,
+        userMessage: MessageEntity,
+        now: Long = System.currentTimeMillis()
+    ) {
+        db.withTransaction {
+            dao.insertSession(SessionEntity(id = sessionId, title = title, createdAt = now, updatedAt = now))
+            dao.insertMessage(userMessage.copy(sessionId = sessionId, createdAt = now))
+        }
+    }
+
+    suspend fun addMessage(message: MessageEntity, now: Long = System.currentTimeMillis()) {
+        db.withTransaction {
+            dao.insertMessage(message)
+            val session = dao.getSession(message.sessionId)
+            if (session != null) {
+                val title = if (session.title == DEFAULT_TITLE && message.role == MessageRole.USER) {
+                    buildTitle(message.content, hasAttachments(message.attachments))
+                } else {
+                    session.title
+                }
+                dao.updateSessionTitle(session.id, title, now)
+            }
+        }
+    }
+
+    suspend fun addAssistantMessage(
+        sessionId: String,
+        content: String,
+        meta: ResponseMeta,
+        status: String
+    ): String? {
+        val id = UUID.randomUUID().toString()
+        val message = MessageEntity(
+            id = id,
+            sessionId = sessionId,
+            role = MessageRole.ASSISTANT,
+            content = content,
+            providerId = meta.providerId,
+            providerLabel = meta.providerLabel,
+            model = meta.model,
+            mode = meta.mode.name,
+            fallback = meta.fallback,
+            status = status,
+            createdAt = System.currentTimeMillis() + 1
+        )
+        var inserted = false
+        db.withTransaction {
+            if (dao.sessionExists(sessionId)) {
+                dao.insertMessage(message)
+                dao.updateSessionTitle(sessionId, dao.getSession(sessionId)?.title ?: DEFAULT_TITLE, System.currentTimeMillis())
+                inserted = true
+            }
+        }
+        return if (inserted) id else null
+    }
+
+    /** Deletes a session and every attachment file that no other message references. */
+    suspend fun deleteSession(sessionId: String) {
+        val remainingPaths = HashSet<String>()
+        val removedPaths = HashSet<String>()
+        db.withTransaction {
+            dao.getMessages(sessionId).forEach { message ->
+                parseAttachments(message.attachments).forEach { removedPaths += it }
+            }
+            dao.deleteMessagesForSession(sessionId)
+            dao.deleteSessionRow(sessionId)
+            dao.getAllMessages().forEach { message ->
+                remainingPaths += parseAttachments(message.attachments)
+            }
+        }
+        // Only delete files that belonged exclusively to the removed session.
+        (removedPaths - remainingPaths).forEach { path ->
+            runCatching { File(path).delete() }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_TITLE = "Percakapan Baru"
+        const val IMAGE_ONLY_TITLE = "Analisis Gambar"
+        private const val MAX_TITLE_LENGTH = 44
+
+        fun buildTitle(text: String, hasAttachments: Boolean): String {
+            val normalized = text.replace(Regex("\\s+"), " ").trim()
+            if (normalized.isEmpty()) return if (hasAttachments) IMAGE_ONLY_TITLE else DEFAULT_TITLE
+            return if (normalized.length <= MAX_TITLE_LENGTH) normalized else normalized.take(MAX_TITLE_LENGTH).trimEnd() + "..."
+        }
+
+        fun parseAttachments(json: String?): List<String> {
+            if (json.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val array = JSONArray(json)
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val path = array.optString(i)
+                        if (path.isNotBlank()) add(path)
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        fun encodeAttachments(paths: List<String>): String {
+            val array = JSONArray()
+            paths.forEach { array.put(it) }
+            return array.toString()
+        }
+
+        fun hasAttachments(json: String?): Boolean = parseAttachments(json).isNotEmpty()
+    }
+}
+
+/** Metadata of the provider that produced an assistant reply. */
+data class ResponseMeta(
+    val providerId: String,
+    val providerLabel: String,
+    val model: String,
+    val mode: RoutingMode,
+    val fallback: Boolean
+)
