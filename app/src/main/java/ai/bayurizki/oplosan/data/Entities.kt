@@ -40,6 +40,7 @@ data class MessageEntity(
 object MessageRole {
     const val USER = "user"
     const val ASSISTANT = "assistant"
+    const val SYSTEM = "system"
 }
 
 object MessageStatus {

@@ -1,11 +1,13 @@
 package ai.bayurizki.oplosan.network
 
 import ai.bayurizki.oplosan.data.ProviderSlot
+import ai.bayurizki.oplosan.util.AppConsoleLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.isActive
@@ -23,6 +25,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
 /** One message sent to an OpenAI-compatible /chat/completions endpoint. */
@@ -52,15 +55,44 @@ class ChatApiClient(
         slot: ProviderSlot,
         model: String,
         messages: List<ApiMessage>,
-        maxTokens: Int? = null
+        maxTokens: Int? = null,
+        firstTokenTimeoutMs: Long? = null
     ): Flow<ApiStreamEvent> = channelFlow {
         val call: okhttp3.Call
         try {
             val request = buildRequest(slot, model, messages, maxTokens)
             call = client.newCall(request)
+            AppConsoleLogger.info(
+                "API",
+                "POST ${request.url} provider=${slot.label} model=$model stream=true " +
+                    "maxTokens=${maxTokens ?: "-"} key=${slot.apiKey.takeIf { it.isNotBlank() }?.let { AppConsoleLogger.maskToken(it) } ?: "-"}"
+            )
         } catch (e: IllegalArgumentException) {
+            AppConsoleLogger.error("API", "Base URL tidak valid: ${e.message ?: "format URL salah"}")
             send(ApiStreamEvent.Error(ProviderFailure("Base URL tidak valid: ${e.message ?: "periksa format URL"}", retryable = false)))
             return@channelFlow
+        }
+
+        val firstTokenSeen = AtomicBoolean(false)
+        val firstTokenTimedOut = AtomicBoolean(false)
+        val timeoutWatcher = if (firstTokenTimeoutMs != null && firstTokenTimeoutMs > 0L) {
+            launch {
+                try {
+                    delay(firstTokenTimeoutMs)
+                    if (!firstTokenSeen.get()) {
+                        firstTokenTimedOut.set(true)
+                        AppConsoleLogger.warn(
+                            "API",
+                            "Timeout > ${firstTokenTimeoutMs}ms menunggu respons awal ${slot.label} ($model); request dibatalkan."
+                        )
+                        call.cancel()
+                    }
+                } catch (_: CancellationException) {
+                    // Request completed or was cancelled before the first-token timer fired.
+                }
+            }
+        } else {
+            null
         }
 
         // OkHttp's blocking reads are not cancellable by coroutine cancellation alone. This sibling
@@ -78,33 +110,48 @@ class ChatApiClient(
             withContext(Dispatchers.IO) {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
+                        timeoutWatcher?.cancel()
                         val errorBody = runCatching { response.body?.source()?.readUtf8() }.getOrNull()
-                        send(
-                            ApiStreamEvent.Error(
-                                OpenAiParser.failureForHttp(
-                                    code = response.code,
-                                    body = errorBody,
-                                    retryAfterHeader = response.header("Retry-After")
-                                )
-                            )
+                        val failure = OpenAiParser.failureForHttp(
+                            code = response.code,
+                            body = errorBody,
+                            retryAfterHeader = response.header("Retry-After")
                         )
+                        AppConsoleLogger.error(
+                            "API",
+                            "HTTP ${response.code} ${slot.label} ($model): ${failure.message}" +
+                                errorBody?.take(180)?.let { " | ${it.replace('\n', ' ')}" }.orEmpty()
+                        )
+                        send(ApiStreamEvent.Error(failure))
                         return@withContext
                     }
 
                     val body = response.body
                     if (body == null) {
+                        timeoutWatcher?.cancel()
+                        AppConsoleLogger.error("API", "Respons kosong dari ${slot.label} ($model)")
                         send(ApiStreamEvent.Error(ProviderFailure("Provider mengembalikan respons kosong.", retryable = true)))
                         return@withContext
                     }
 
-                    val contentType = response.header("Content-Type").orEmpty().lowercase()
-                    if (contentType.contains("application/json") && !contentType.contains("event-stream")) {
+                    val contentType = response.header("Content-Type").orEmpty()
+                    val contentTypeLower = contentType.lowercase()
+                    AppConsoleLogger.info(
+                        "API",
+                        "HTTP ${response.code} ${slot.label} ($model) content-type=${contentType.ifBlank { "-" }}"
+                    )
+                    if (contentTypeLower.contains("application/json") && !contentTypeLower.contains("event-stream")) {
+                        timeoutWatcher?.cancel()
                         // Decode explicitly as UTF-8 so non-ASCII replies stay intact end to end.
                         val raw = body.source().readUtf8()
                         val parsed = OpenAiParser.parseChunk(raw)
                         when {
-                            parsed.failure != null -> send(ApiStreamEvent.Error(parsed.failure))
+                            parsed.failure != null -> {
+                                AppConsoleLogger.error("SSE", "JSON non-streaming gagal diparse ${slot.label}: ${parsed.failure.message}")
+                                send(ApiStreamEvent.Error(parsed.failure))
+                            }
                             else -> {
+                                AppConsoleLogger.info("SSE", "Respons JSON non-streaming ${slot.label}: ${parsed.content.length} karakter")
                                 if (parsed.content.isNotEmpty()) send(ApiStreamEvent.Delta(parsed.content))
                                 send(ApiStreamEvent.Completed(parsed.finishReason))
                             }
@@ -127,10 +174,17 @@ class ChatApiClient(
                             is SseLine.Payload -> {
                                 val parsed = OpenAiParser.parseChunk(classified.json)
                                 if (parsed.failure != null) {
+                                    AppConsoleLogger.error("SSE", "Chunk SSE gagal diparse ${slot.label} (${model}): ${parsed.failure.message}")
                                     streamFailure = parsed.failure
                                     break
                                 }
-                                if (parsed.content.isNotEmpty()) send(ApiStreamEvent.Delta(parsed.content))
+                                if (parsed.content.isNotEmpty()) {
+                                    if (firstTokenSeen.compareAndSet(false, true)) {
+                                        timeoutWatcher?.cancel()
+                                        AppConsoleLogger.info("SSE", "Token pertama diterima dari ${slot.label} (${model})")
+                                    }
+                                    send(ApiStreamEvent.Delta(parsed.content))
+                                }
                                 if (parsed.finishReason != null) finishReason = parsed.finishReason
                             }
                         }
@@ -139,6 +193,10 @@ class ChatApiClient(
                     if (streamFailure != null) {
                         send(ApiStreamEvent.Error(streamFailure))
                     } else {
+                        AppConsoleLogger.info(
+                            "SSE",
+                            "Stream selesai ${slot.label} (${model}) finish=${finishReason ?: "-"}"
+                        )
                         send(ApiStreamEvent.Completed(finishReason))
                     }
                 }
@@ -146,23 +204,27 @@ class ChatApiClient(
         } catch (e: CancellationException) {
             call.cancel()
             throw e
-        } catch (e: SocketTimeoutException) {
-            sendNetworkError("Waktu koneksi habis sebelum balasan selesai (timeout).", e)
-        } catch (e: InterruptedIOException) {
-            sendNetworkError("Waktu koneksi habis sebelum balasan selesai (timeout).", e)
-        } catch (e: UnknownHostException) {
-            sendNetworkError("Host provider tidak ditemukan. Periksa koneksi internet.", e)
-        } catch (e: SSLException) {
-            sendNetworkError("Koneksi aman (SSL) ke provider gagal.", e)
-        } catch (e: ConnectException) {
-            sendNetworkError("Tidak dapat terhubung ke server provider.", e)
         } catch (e: IOException) {
             if (!currentCoroutineContext().isActive) {
                 call.cancel()
                 throw CancellationException("Permintaan dibatalkan", e)
             }
-            sendNetworkError("Koneksi ke provider gagal: ${e.message?.take(120) ?: "gangguan jaringan"}", e)
+            if (firstTokenTimedOut.get()) {
+                sendTimeoutError(firstTokenTimeoutMs ?: 0L)
+            } else {
+                val message = when (e) {
+                    is SocketTimeoutException, is InterruptedIOException ->
+                        "Waktu koneksi habis sebelum balasan selesai (timeout)."
+                    is UnknownHostException -> "Host provider tidak ditemukan. Periksa koneksi internet."
+                    is SSLException -> "Koneksi aman (SSL) ke provider gagal."
+                    is ConnectException -> "Tidak dapat terhubung ke server provider."
+                    else -> "Koneksi ke provider gagal: ${e.message?.take(120) ?: "gangguan jaringan"}"
+                }
+                AppConsoleLogger.error("API", "Gangguan jaringan ${slot.label} ($model): $message")
+                sendNetworkError(message, e)
+            }
         } finally {
+            timeoutWatcher?.cancel()
             cancellationWatcher.cancel()
         }
     }
@@ -174,6 +236,20 @@ class ChatApiClient(
         // If the collector stopped, the channel is already closed and sending would throw.
         if (!currentCoroutineContext().isActive) throw CancellationException("Permintaan dibatalkan", cause)
         send(ApiStreamEvent.Error(ProviderFailure(message = message, httpCode = null, retryable = true)))
+    }
+
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<ApiStreamEvent>.sendTimeoutError(timeoutMs: Long) {
+        if (!currentCoroutineContext().isActive) throw CancellationException("Permintaan dibatalkan")
+        send(
+            ApiStreamEvent.Error(
+                ProviderFailure(
+                    message = "Timeout > ${timeoutMs}ms",
+                    httpCode = null,
+                    retryable = true,
+                    timedOut = true
+                )
+            )
+        )
     }
 
     private fun buildRequest(

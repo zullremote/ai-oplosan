@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -63,6 +64,7 @@ import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.DraftPhase
 import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
+import ai.bayurizki.oplosan.ui.theme.OplosanAmberBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -827,6 +829,42 @@ fun DiscussionDraftBubble(
                         StreamingCursor()
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/** Compact centered system note used when a Diskusi AI participant is skipped because it is busy. */
+@Composable
+fun SystemNoticeBubble(text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = OplosanAmberSoft,
+            border = BorderStroke(1.dp, OplosanAmberBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = OplosanAmberText,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Default),
+                    fontWeight = FontWeight.SemiBold,
+                    color = OplosanAmberText,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
     }

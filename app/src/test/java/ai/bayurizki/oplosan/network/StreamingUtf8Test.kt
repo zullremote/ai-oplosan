@@ -11,8 +11,10 @@ import okio.Source
 import okio.Timeout
 import okio.buffer
 import org.json.JSONArray
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -144,5 +146,37 @@ class StreamingUtf8Test {
         assertEquals(SseLine.Ignore, OpenAiParser.classifySseLine(": keepalive"))
         val payload = OpenAiParser.classifySseLine("""{"choices":[]}""")
         assertTrue(payload is SseLine.Payload)
+    }
+
+    @Test
+    fun `first token timeout cancels the request and emits timedOut failure`() = runBlocking {
+        val server = MockWebServer()
+        try {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "text/event-stream; charset=utf-8")
+                    .setBody("data: [DONE]\n\n")
+                    .setBodyDelay(2, TimeUnit.SECONDS)
+            )
+            server.start()
+            val startedAt = System.currentTimeMillis()
+            val events = ChatApiClient()
+                .stream(
+                    slot = slot(server.url("/v1").toString().trimEnd('/')),
+                    model = "mock-model",
+                    messages = listOf(ApiMessage(role = "user", content = "Halo")),
+                    firstTokenTimeoutMs = 100L
+                )
+                .toList()
+            val elapsed = System.currentTimeMillis() - startedAt
+            assertTrue("timeout should fire promptly (elapsed=${elapsed}ms)", elapsed < 1_500)
+            val failure = events.filterIsInstance<ApiStreamEvent.Error>().singleOrNull()?.failure
+            assertNotNull(failure)
+            assertTrue(failure!!.timedOut)
+            assertEquals("Timeout > 100ms", failure.message)
+        } finally {
+            server.shutdown()
+        }
     }
 }

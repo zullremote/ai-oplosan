@@ -4,7 +4,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 - **Nama aplikasi:** AI Oplosan
 - **Package name:** `ai.bayurizki.oplosan`
-- **Versi:** `1.3.2` (`versionCode = 7`)
+- **Versi:** `1.3.3` (`versionCode = 8`)
 - **SDK:** `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`
 - **Repositori:** `https://github.com/zullremote/ai-oplosan`
 - **Rilis terbaru:** `https://github.com/zullremote/ai-oplosan/releases/latest`
@@ -49,9 +49,13 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 | --- | --- |
 | ![Tongkrongan](docs/screenshots/14-diskusi-ai.png) | ![Pengaturan Diskusi](docs/screenshots/18-pengaturan-diskusi.png) |
 
-| Riwayat Diskusi AI di Drawer |
-| --- |
-| ![Riwayat Diskusi](docs/screenshots/16-diskusi-ai-riwayat.png) |
+| Timeout 5 Detik - Skip Santai | Floating Badge "Balasan Baru" |
+| --- | --- |
+| ![Timeout Skip](docs/screenshots/21-timeout-skip.png) | ![Balasan Baru](docs/screenshots/22-balasan-baru.png) |
+
+| Log Console di Pengaturan | Riwayat Diskusi AI di Drawer |
+| --- | --- |
+| ![Log Console](docs/screenshots/20-log-console.png) | ![Riwayat Diskusi](docs/screenshots/16-diskusi-ai-riwayat.png) |
 
 ## Fitur
 
@@ -61,6 +65,18 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 - Palet merah, putih, kuning amber, dan biru: aksi utama merah, aksen biru, badge peringatan/fallback kuning amber, latar terang `#F8FAFC` dengan kartu putih dan border halus.
 - Edge-to-edge dengan penanganan `WindowInsets` (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) untuk Android 16+.
 - Seluruh tombol dan indikator memakai ikon vektor Material. Tidak ada karakter emoji di kode UI, label, notifikasi, maupun string aplikasi.
+
+### Timeout 5 Detik, Log Console & Anti Force Auto-Scroll (v1.3.3)
+
+- **Timeout 5 detik per giliran Diskusi AI**: setiap peserta diproses lewat `ChatApiClient.stream(firstTokenTimeoutMs = 5_000L)` dengan watcher first-token; bila belum ada token dalam 5 detik, request dibatalkan seketika (`call.cancel()`) dan antrean lanjut.
+- Bila peserta gagal/timeout/HTTP `429`/HTTP `402`/gangguan jaringan sebelum token pertama, aplikasi menampilkan catatan sistem ringkas bernada santai **"Lanjut dulu, <Label Provider> sedang sibuk"** lalu langsung memproses peserta berikutnya tanpa jeda 1,5 detik tambahan.
+- Penyebab asli kegagalan dicatat ke **App Console Log** sebagai `HTTP 429 Rate Limit`, `HTTP 402 Quota Habis`, `Timeout > 5000ms`, atau detail gangguan jaringan.
+- **AppConsoleLogger** adalah ring-buffer singleton di memori berisi maksimal **300 baris** dengan timestamp `HH:mm:ss.SSS`, level `INFO`/`WARN`/`ERROR`, tag komponen (`API`, `SSE`, `ROUTER`, `DISKUSI`), dan pesan detail. Semua API Key/Bearer token di-masking otomatis (contoh `sk-***1234`) sebelum disimpan.
+- Instrumentasi logger mencakup request API, status HTTP 4xx/5xx, parsing SSE/token pertama, failover Waterfall Router, giliran Diskusi AI, timeout 5 detik, dan skip peserta.
+- Tab **Log** (ikon `Terminal`) di halaman Pengaturan menampilkan kartu **Log Console** bertema terminal gelap dengan `FontFamily.Monospace`, teks kompak, filter level **Semua**/**Error**, toggle auto-scroll, tombol **Salin Log** ke clipboard (tetap tersanitasi), dan tombol **Bersihkan Log**.
+- **Anti force auto-scroll**: `ChatScrollState` + `rememberIsAtBottom` memakai `derivedStateOf` atas `LazyListState.layoutInfo`; `isAtBottom` hanya `true` jika item terakhir terlihat penuh dan pengguna tidak sedang menggulir ke atas.
+- Saat pengguna membaca pesan di atas, peserta AI yang mulai mengetik, streaming, atau selesai membalas tidak memindahkan posisi baca. Jumlah balasan baru dihitung di `unreadNewMessages` dan ditampilkan sebagai floating pill biru **"Balasan baru (X)"** dengan ikon `KeyboardArrowDown` di atas kolom input. Mengetuk badge atau menggulir manual hingga dasar mereset `unreadNewMessages = 0` dan menyembunyikan badge.
+- Auto-scroll hanya berjalan ketika `isAtBottom == true` atau tepat setelah pengguna mengirim pesan miliknya sendiri; perilaku ini diterapkan di `ChatScreen.kt` dan `DiskusiScreen.kt`.
 
 ### Header Super Bersih, Pengaturan Diskusi & Mode Tongkrongan (v1.3.2)
 
@@ -166,7 +182,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 ### In-App Updater - GitHub Releases API (v1.1.0)
 
-- Bagian **Pembaruan Aplikasi** di tab Tentang menampilkan versi terpasang (`v1.3.2`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
+- Bagian **Pembaruan Aplikasi** di tab Tentang menampilkan versi terpasang (`v1.3.3`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
 - Endpoint default: `https://api.github.com/repos/zullremote/ai-oplosan/releases/latest`.
 - Parser `UpdateParser` membaca `tag_name` (menghapus awalan `v`), membandingkan SemVer `major.minor.patch` terhadap `BuildConfig.VERSION_NAME`, menampilkan `body` sebagai changelog Markdown, dan menyaring `assets` untuk mengambil `browser_download_url` dari aset yang berakhiran `-release.apk`.
 - Jika versi lebih baru tersedia, dialog pembaruan menampilkan changelog, nama/ukuran aset, dan tombol **Unduh & Pasang**. Tombol **Nanti** menutup dialog; **Batalkan** tersedia saat unduhan berjalan.
@@ -237,9 +253,11 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── SettingsViewModel.kt      # Provider, tema, persona, state machine updater
 │   ├── OplosanAppRoot.kt         # Tema dinamis, system bar, navigasi Chat AI / Diskusi AI / Pengaturan
 │   ├── theme/                    # Palet terang/gelap, tipografi, DiscussionPalette, Material 3 theme
-│   ├── components/               # Top bar, bubble WhatsApp Diskusi, Markdown, input bar, PersonaSelector, ChatBackground, logo
+│   ├── components/               # Top bar, bubble WhatsApp Diskusi, Markdown, input bar, PersonaSelector, ChatBackground, ChatScroll, logo
 │   └── screens/                  # ChatScreen, DiskusiScreen (settings sheet), DrawerNavigation, DrawerContent, SettingsScreen
-└── util/Formatters.kt            # Format waktu relatif dan ukuran file
+├── util/
+│   ├── Formatters.kt             # Format waktu relatif dan ukuran file
+│   └── AppConsoleLogger.kt       # Ring-buffer 300 log + masking API Key
 ```
 
 Alur streaming:
@@ -260,6 +278,8 @@ Alur navigasi dan Diskusi AI:
 5. `ChatApiClient.stream()` dipanggil langsung ke slot peserta yang sedang mendapat giliran dengan `max_tokens = 120` pada mode Tongkrongan; `ChatViewModel` memperbarui draft status/streaming, menyimpan balasan/kartu error beserta peran, dan melanjutkan antrean dengan jeda 1,5 detik.
 6. `DiskusiMessageList` merender balasan dengan `DiscussionMessageBubble` gaya grup WhatsApp: header `<Label Provider> (Peran) • <Model ID>` atau tanpa peran di Panel Serius, berwarna di dalam bubble dan tanpa badge provider di bawahnya.
 7. Tombol **Lanjut 1 Ronde** menjalankan antrean satu ronde lagi tanpa pesan pengguna baru; **Buat Kesimpulan** menjalankan satu giliran untuk peserta aktif pertama dengan instruksi ringkasan. Stop Generate membatalkan job antrean dan seluruh sisa giliran.
+8. Timeout first-token 5 detik dibatalkan oleh watcher di `ChatApiClient`; peserta yang sibuk/gagal dicatat di `AppConsoleLogger` dan diganti catatan sistem `"Lanjut dulu, <Label Provider> sedang sibuk"` tanpa jeda tambahan.
+9. `LazyListState` di kedua layar memakai `rememberIsAtBottom` (`derivedStateOf`) sehingga saat pengguna membaca di atas, balasan baru hanya menambah badge `"Balasan baru (X)"` tanpa memindahkan posisi gulir.
 
 Alur updater:
 
@@ -289,10 +309,10 @@ Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi int
 ./build.sh clean
 ```
 
-Hasil build v1.3.2:
+Hasil build v1.3.3:
 
-- `dist/AI-Oplosan-1.3.2-debug.apk`
-- `dist/AI-Oplosan-1.3.2-release.apk`
+- `dist/AI-Oplosan-1.3.3-debug.apk`
+- `dist/AI-Oplosan-1.3.3-release.apk`
 - Output Gradle asli: `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`
 
 ### Signing rilis permanen
@@ -331,16 +351,18 @@ ANDROID_SDK_ROOT=/path/ke/android-sdk ./build.sh
 ./gradlew --no-daemon testDebugUnitTest
 ```
 
-Cakupan saat ini (69 test, semuanya lulus):
+Cakupan saat ini (78 test, semuanya lulus):
 
 - `OpenAiParserTest` (12 test): parsing delta SSE, content array, non-streaming JSON, envelope error, kebijakan status failover, `Retry-After`, endpoint, request JSON teks + gambar, serta `max_tokens` opsional untuk mode Tongkrongan.
 - `SettingsStoreTest` (15 test): enam slot bawaan, round-trip JSON provider, model Arena, judul sesi, lampiran, default tema/endpoint/persona, round-trip persona kustom, fallback persona aktif, parser persona, default lima preset latar belakang chat, aturan badge Arena vs provider lain, dan migrasi mode routing lama `DISKUSI` ke `OPLOSAN`.
 - `PersonaPromptingTest` (4 test): Default tidak menambah pesan system, persona non-default disisipkan di indeks 0, prompt kosong dilewati aman, dan serialisasi `system` sebagai string biasa pada request JSON.
 - `UpdateParserTest` (8 test): parsing `tag_name`, changelog, filter aset `-release.apk`, pemilihan aset sesuai versi tag, rilis tanpa aset, error JSON/tag, SemVer dengan awalan `v` dan suffix, perbandingan versi, serta endpoint default repositori.
 - `ConnectionTesterTest` (10 test, MockWebServer): `/models` 200 + header Bearer, 401, 429 dengan `Retry-After`, 500 tanpa fallback, fallback 404 ke chat non-streaming, kegagalan fallback, respons HTML 200 ditolak, kegagalan jaringan, key bawaan kosong, dan pembentukan URL `/models`.
-- `DiscussionOrchestratorTest` (11 test): pemilihan peserta Siap (key, status, urutan, model Arena), urutan antrean multi-ronde, komposisi payload moderator + persona + format `[Label - Model]: isi`, penugasan peran Tongkrongan berdasarkan urutan peserta aktif (Si Receh/Tim Gas/Tim Mending Enggak/Tukang Roast/Si Kompor), prompt ketat Tongkrongan (bahasa gaul, maksimal 1-2 kalimat, di bawah 30 kata, tanpa daftar/heading, `max_tokens 120`), header bubble berperan vs Panel Serius, mode Default tanpa persona, kelanjutan antrean setelah peserta error, jeda antar-peserta, dan pembatalan yang menghentikan sisa antrean.
-- `StreamingUtf8Test` (4 test, MockWebServer + Okio): SSE streaming dengan emoji 4-byte yang terbelah di batas chunk HTTP, respons JSON non-streaming UTF-8, `readUtf8Line()` saat byte diumpankan satu per satu, dan klasifikasi baris SSE (`[DONE]`, komentar, NDJSON).
+- `DiscussionOrchestratorTest` (13 test): pemilihan peserta Siap (key, status, urutan, model Arena), urutan antrean multi-ronde, komposisi payload moderator + persona + format `[Label - Model]: isi`, penugasan peran Tongkrongan berdasarkan urutan peserta aktif (Si Receh/Tim Gas/Tim Mending Enggak/Tukang Roast/Si Kompor), prompt ketat Tongkrongan (bahasa gaul, maksimal 1-2 kalimat, di bawah 30 kata, tanpa daftar/heading, `max_tokens 120`), header bubble berperan vs Panel Serius, mode Default tanpa persona, kelanjutan antrean setelah peserta error, jeda antar-peserta, pembatalan yang menghentikan sisa antrean, catatan skip `Lanjut dulu, {provider} sedang sibuk`, pemformatan penyebab `HTTP 429 Rate Limit`/`HTTP 402 Quota Habis`/`Timeout > 5000ms`, serta skip peserta tanpa jeda tambahan.
+- `StreamingUtf8Test` (5 test, MockWebServer + Okio): SSE streaming dengan emoji 4-byte yang terbelah di batas chunk HTTP, respons JSON non-streaming UTF-8, `readUtf8Line()` saat byte diumpankan satu per satu, klasifikasi baris SSE (`[DONE]`, komentar, NDJSON), dan pembatalan first-token timeout dengan failure `timedOut`.
 - `ScreenNavigationTest` (5 test): dua destinasi utama Drawer (`Chat AI`, `Diskusi AI`), filter riwayat per tipe sesi, fallback tipe sesi lama, palet peserta lima warna yang konsisten, serta state pengaturan diskusi (default Tongkrongan, gaya, ronde valid/invalid, toggle peserta, ringkasan subtitle).
+- `AppConsoleLoggerTest` (3 test): masking API Key/Bearer (`sk-***1234`, `oc_sk_***`, `AQ.***`, `sk-orca-***`), ring-buffer maksimal 300 baris dengan timestamp `HH:mm:ss.SSS`/level/tag, pembersihan log, dan filter Semua/Error.
+- `ChatScrollStateTest` (3 test): aturan `isAtBottom` (item terakhir penuh terlihat dan tidak menggulir ke atas), akumulasi `unreadNewMessages` saat membaca di atas, reset saat kembali ke dasar/mengetuk badge, dan reset saat mengirim pesan sendiri.
 
 ### Lint
 
@@ -383,6 +405,10 @@ Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario
 - v1.3.2 layar Diskusi AI tampil bersih tanpa baris kontrol/chip di bawah TopBar; subtitle dinamis `Tongkrongan • 3 Peserta • 1 Ronde`, ikon roda gigi tepat di kiri tombol `+`.
 - v1.3.2 ModalBottomSheet **Pengaturan Diskusi** terbuka dari ikon roda gigi: pilihan gaya **Tongkrongan**/**Panel Serius**, putaran 1/2/3 Ronde, pemilih karakter, daftar peserta `3/3 Aktif`, dan pratinjau peran/watak (`Si Receh`, `Tim Gas`, `Tim Mending Enggak`) tampil saat Tongkrongan; saat Panel Serius dipilih pratinjau peran hilang dan subtitle berubah, lalu dikembalikan ke Tongkrongan.
 - v1.3.2 obrolan singkat `"hallo gaes"` dengan 3 peserta mock: header bubble `Google Gemini (Si Receh) • gemini-3.8-flash`, `OpenRouter Free (Tim Gas) • openrouter/free`, `OpenCode Free (Tim Mending Enggak) • deepseek-v4.1-flash-free`; log mock memverifikasi `max_tokens=120`, system prompt berisi peran dan bahasa gaul; emoji UTF-8 tampil utuh dan tanpa badge provider di bawah bubble.
+- v1.3.3 diuji pada Android 10 (API 29, 720x1600): upgrade in-place v1.3.2 -> v1.3.3 mempertahankan API Key dan data.
+- v1.3.3 skenario timeout 5 detik: peserta mock Google Gemini tidak mengirim token; request dibatalkan setelah 5 detik (mock mencatat `CLIENT_DISCONNECTED`), muncul catatan sistem `"Lanjut dulu, Google Gemini sedang sibuk"`, peserta OpenRouter berikutnya langsung dipanggil (~0,1 detik setelah timeout, tanpa jeda tambahan), lalu OpenCode merespons normal dengan header peran Tongkrongan.
+- v1.3.3 Log Console di tab **Log** Pengaturan menampilkan baris `WARN [DISKUSI] Skip Google Gemini (gemini-3.8-flash): Timeout > 5000ms; lanjut peserta berikutnya tanpa jeda.` beserta log `API`/`SSE`, timestamp `HH:mm:ss.SSS`, level, tag, API Key ter-masking, filter **Semua**/**Error** berfungsi, serta tombol **Salin Log** dan **Bersihkan Log**.
+- v1.3.3 scroll ke atas + badge: pengguna menggulir ke atas saat 2 balasan panjang masuk; posisi baca tetap stabil tanpa auto-scroll, floating pill biru `"Balasan baru (2)"` dengan ikon `KeyboardArrowDown` muncul di atas input, dan mengetuk badge menggulir ke dasar lalu mereset badge menjadi hilang.
 - Data mock, mock server lokal, dan `adb reverse` dibersihkan setelah verifikasi; data aplikasi direset dan API Key asli dipasang kembali dalam keadaan bersih.
 
 Pengujian failover dan updater menggunakan server mock lokal di host yang diakses perangkat melalui `adb reverse`. Aplikasi hanya mengizinkan cleartext HTTP untuk `localhost`, `127.0.0.1`, dan `10.0.2.2`; provider remote dan endpoint update publik wajib memakai HTTPS.
@@ -411,3 +437,6 @@ Pengujian failover dan updater menggunakan server mock lokal di host yang diakse
 - Sejak v1.3.1 query riwayat dipisah di DAO (`observeSessionsByType`, `latestSessionByType`), dan `currentSessionType` di `ChatViewModel` menentukan layar aktif (`ChatScreen` atau `DiskusiScreen`) serta sesi terbaru yang dimuat.
 - Sejak v1.3.2 database Room versi 3 menambahkan kolom nullable `discussionRole` pada tabel `messages` lewat `MIGRATION_2_3`, sehingga peran Tongkrongan tetap tampil saat riwayat sesi dimuat ulang.
 - Mode **Tongkrongan** selalu mengirim `max_tokens: 120` pada request streaming dan memakai system prompt `PersonaPrompting.TONGKRONGAN_SYSTEM_PROMPT` + watak peran; mode **Panel Serius** memakai `MODERATOR_SYSTEM_PROMPT` tanpa batas `max_tokens` tambahan.
+- Diskusi AI memakai `ChatApiClient.stream(firstTokenTimeoutMs = 5_000L)`: watcher membatalkan `OkHttp Call` bila belum ada delta pertama dalam 5 detik dan memancarkan `ProviderFailure(timedOut = true, message = "Timeout > 5000ms")`. Peserta yang gagal diganti catatan sistem `Lanjut dulu, <Label Provider> sedang sibuk` tanpa jeda antar-peserta tambahan.
+- `AppConsoleLogger` menyimpan 300 baris terakhir di memori dan menyanitasi seluruh pesan (Bearer token serta pola `sk-`, `sk-orca-`, `oc_sk_`, `AQ.`) sebelum dipaparkan atau disalin.
+- `ChatScrollState` dan `rememberIsAtBottom` memisahkan posisi baca pengguna dari pembaruan konten; `unreadNewMessages` hanya bertambah saat `isAtBottom == false`, dan badge `"Balasan baru (X)"` mereset state saat diketuk atau saat pengguna kembali ke dasar daftar.

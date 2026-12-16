@@ -10,7 +10,8 @@ data class ProviderFailure(
     val message: String,
     val httpCode: Int? = null,
     val retryable: Boolean = true,
-    val retryAfterSeconds: Long? = null
+    val retryAfterSeconds: Long? = null,
+    val timedOut: Boolean = false
 )
 
 data class ParsedChunk(

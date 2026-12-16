@@ -7,6 +7,7 @@ import ai.bayurizki.oplosan.data.ProviderDefaults
 import ai.bayurizki.oplosan.data.ProviderSlot
 import ai.bayurizki.oplosan.data.ResponseMeta
 import ai.bayurizki.oplosan.data.RoutingMode
+import ai.bayurizki.oplosan.util.AppConsoleLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.flow.Flow
@@ -70,7 +71,9 @@ class WaterfallRouter(
         }
         val candidates = prepared.candidates
         if (candidates.isEmpty()) {
-            send(RouteEvent.Failed(message = prepared.error ?: "Tidak ada provider yang dapat digunakan.", providerLabel = null))
+            val message = prepared.error ?: "Tidak ada provider yang dapat digunakan."
+            AppConsoleLogger.warn("ROUTER", "Tidak ada kandidat provider (${mode.name}): $message")
+            send(RouteEvent.Failed(message = message, providerLabel = null))
             return@channelFlow
         }
 
@@ -86,6 +89,10 @@ class WaterfallRouter(
                 model = candidate.model,
                 mode = mode,
                 fallback = attempt > 1
+            )
+            AppConsoleLogger.info(
+                "ROUTER",
+                "Attempt $attempt/${candidates.size} mode=${mode.name}: ${slot.label} (${candidate.model})"
             )
             send(RouteEvent.AttemptStarted(meta = meta, attemptNumber = attempt, totalCandidates = candidates.size))
 
@@ -120,6 +127,10 @@ class WaterfallRouter(
             val error = failure
             if (error == null && gotFirstToken) {
                 healthStore.markReady(slot.id)
+                AppConsoleLogger.info(
+                    "ROUTER",
+                    "Berhasil ${slot.label} (${candidate.model}) chars=${accumulated.length}"
+                )
                 send(RouteEvent.Completed(meta))
                 return@channelFlow
             }
@@ -132,6 +143,10 @@ class WaterfallRouter(
 
             if (gotFirstToken) {
                 // Never switch providers mid-answer: keep the partial reply and report the break.
+                AppConsoleLogger.warn(
+                    "ROUTER",
+                    "Aliran ${slot.label} terputus setelah token pertama: ${effectiveFailure.message}"
+                )
                 applyHealthFailure(slot, effectiveFailure)
                 send(
                     RouteEvent.Failed(
@@ -147,9 +162,17 @@ class WaterfallRouter(
 
             applyHealthFailure(slot, effectiveFailure)
             val willRetry = effectiveFailure.retryable && attempt < candidates.size
+            AppConsoleLogger.warn(
+                "ROUTER",
+                "${slot.label} gagal: ${effectiveFailure.message} (${if (willRetry) "lanjut kandidat berikutnya" else "berhenti"})"
+            )
             send(RouteEvent.AttemptFailed(meta = meta, reason = effectiveFailure.message, willRetry = willRetry))
 
             if (!effectiveFailure.retryable) {
+                AppConsoleLogger.error(
+                    "ROUTER",
+                    "Gagal non-retryable ${slot.label}: ${effectiveFailure.message}"
+                )
                 send(
                     RouteEvent.Failed(
                         message = "${slot.label}: ${effectiveFailure.message}",
@@ -169,6 +192,7 @@ class WaterfallRouter(
         } else {
             "Semua provider gagal memberikan balasan."
         }
+        AppConsoleLogger.error("ROUTER", summary)
         send(RouteEvent.Failed(message = summary, providerLabel = null))
     }
 

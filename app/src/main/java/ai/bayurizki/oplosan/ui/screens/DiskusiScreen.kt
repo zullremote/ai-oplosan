@@ -70,6 +70,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,10 +108,14 @@ import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.ChatViewModel
 import ai.bayurizki.oplosan.ui.SettingsViewModel
 import ai.bayurizki.oplosan.ui.components.ChatBackgroundSurface
+import ai.bayurizki.oplosan.ui.components.ChatScrollState
 import ai.bayurizki.oplosan.ui.components.DiscussionDraftBubble
 import ai.bayurizki.oplosan.ui.components.DiscussionMessageBubble
 import ai.bayurizki.oplosan.ui.components.MessageBubble
+import ai.bayurizki.oplosan.ui.components.NewRepliesBadge
 import ai.bayurizki.oplosan.ui.components.PersonaSelector
+import ai.bayurizki.oplosan.ui.components.SystemNoticeBubble
+import ai.bayurizki.oplosan.ui.components.rememberIsAtBottom
 import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
 import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
@@ -167,6 +172,7 @@ fun DiskusiScreen(
 
     var sessionToDelete by remember { mutableStateOf<SessionEntity?>(null) }
     var showDiscussionSettings by rememberSaveable { mutableStateOf(false) }
+    var ownMessageScrollSignal by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -261,6 +267,7 @@ fun DiskusiScreen(
                     onSend = {
                         focusManager.clearFocus()
                         viewModel.sendDiscussionMessage()
+                        ownMessageScrollSignal += 1
                     },
                     onStop = viewModel::stopGeneration
                 )
@@ -289,6 +296,7 @@ fun DiskusiScreen(
                             sessionId = currentSessionId,
                             messages = messages,
                             draft = visibleDraft,
+                            ownMessageScrollSignal = ownMessageScrollSignal,
                             showDiscussionActions = showDiscussionActions,
                             onCopy = copyToClipboard,
                             onRetry = viewModel::retryLast,
@@ -764,6 +772,7 @@ private fun DiskusiMessageList(
     sessionId: String?,
     messages: List<MessageEntity>,
     draft: ChatDraft?,
+    ownMessageScrollSignal: Int,
     showDiscussionActions: Boolean,
     onCopy: (String, String) -> Unit,
     onRetry: () -> Unit,
@@ -772,10 +781,24 @@ private fun DiskusiMessageList(
     onConclude: () -> Unit
 ) {
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val isAtBottom by rememberIsAtBottom(listState)
     val draftVisible = draft != null
     val itemCount = messages.size + if (draftVisible) 1 else 0 + if (showDiscussionActions) 1 else 0
     val lastMessage = messages.lastOrNull()
+    val replyCount = messages.count { it.role != MessageRole.USER }
+    var scrollState by remember(sessionId) { mutableStateOf(ChatScrollState()) }
+    var knownReplyCount by remember(sessionId) { mutableIntStateOf(-1) }
+    var pendingOwnScroll by remember(sessionId) { mutableStateOf(false) }
 
+    LaunchedEffect(sessionId, ownMessageScrollSignal) {
+        if (ownMessageScrollSignal > 0) {
+            pendingOwnScroll = true
+            scrollState = scrollState.onOwnMessageSent()
+        }
+    }
+
+    // Never move the viewport while the reader is above the latest message; badge handles updates.
     LaunchedEffect(
         sessionId,
         itemCount,
@@ -787,42 +810,80 @@ private fun DiskusiMessageList(
         draft?.attemptNumber,
         draft?.attemptLabel
     ) {
-        if (itemCount > 0) {
+        if (itemCount <= 0) return@LaunchedEffect
+        if (pendingOwnScroll) {
+            pendingOwnScroll = false
+            scrollState = scrollState.onOwnMessageSent()
+            listState.animateScrollToItem(itemCount - 1)
+            return@LaunchedEffect
+        }
+        if (isAtBottom || scrollState.isAtBottom) {
             listState.scrollToItem(itemCount - 1)
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(messages, key = { it.id }) { message ->
-            if (message.role == MessageRole.USER) {
-                MessageBubble(message = message, onCopy = onCopy)
-            } else {
-                DiscussionMessageBubble(message = message, onCopy = onCopy)
+    LaunchedEffect(isAtBottom) {
+        scrollState = scrollState.withAtBottom(isAtBottom)
+    }
+
+    LaunchedEffect(sessionId, replyCount) {
+        if (knownReplyCount == -1) {
+            knownReplyCount = replyCount
+        } else if (replyCount > knownReplyCount) {
+            val delta = replyCount - knownReplyCount
+            knownReplyCount = replyCount
+            val atBottom = isAtBottom || scrollState.isAtBottom
+            scrollState = scrollState.onNewReplies(delta, atBottom)
+        } else if (replyCount < knownReplyCount) {
+            knownReplyCount = replyCount
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(messages, key = { it.id }) { message ->
+                when (message.role) {
+                    MessageRole.USER -> MessageBubble(message = message, onCopy = onCopy)
+                    MessageRole.SYSTEM -> SystemNoticeBubble(text = message.content)
+                    else -> DiscussionMessageBubble(message = message, onCopy = onCopy)
+                }
+            }
+            if (draft != null) {
+                item(key = "draft-${draft.streamId}") {
+                    DiscussionDraftBubble(
+                        draft = draft,
+                        onCopy = onCopy,
+                        onRetry = onRetry,
+                        onDismiss = onDismiss
+                    )
+                }
+            }
+            if (showDiscussionActions && draft == null) {
+                item(key = "discussion-actions") {
+                    DiscussionQuickActions(
+                        onContinueRound = onContinueRound,
+                        onConclude = onConclude
+                    )
+                }
             }
         }
-        if (draft != null) {
-            item(key = "draft-${draft.streamId}") {
-                DiscussionDraftBubble(
-                    draft = draft,
-                    onCopy = onCopy,
-                    onRetry = onRetry,
-                    onDismiss = onDismiss
-                )
-            }
-        }
-        if (showDiscussionActions && draft == null) {
-            item(key = "discussion-actions") {
-                DiscussionQuickActions(
-                    onContinueRound = onContinueRound,
-                    onConclude = onConclude
-                )
-            }
-        }
+        NewRepliesBadge(
+            count = scrollState.unreadNewMessages,
+            onClick = {
+                scope.launch {
+                    if (itemCount > 0) listState.animateScrollToItem(itemCount - 1)
+                    scrollState = scrollState.onJumpToBottom()
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+        )
     }
 }
 

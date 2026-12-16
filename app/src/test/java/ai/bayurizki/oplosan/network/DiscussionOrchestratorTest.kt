@@ -251,6 +251,54 @@ class DiscussionOrchestratorTest {
     }
 
     @Test
+    fun `busy skip notice and original failure causes are formatted correctly`() {
+        assertEquals(5_000L, DiscussionOrchestrator.FIRST_TOKEN_TIMEOUT_MS)
+        assertEquals(
+            "Lanjut dulu, Google Gemini sedang sibuk",
+            DiscussionOrchestrator.busyNotice("Google Gemini")
+        )
+        assertEquals(
+            "HTTP 429 Rate Limit",
+            DiscussionOrchestrator.busyFailureCause(ProviderFailure("Batas permintaan (HTTP 429)", httpCode = 429))
+        )
+        assertEquals(
+            "HTTP 402 Quota Habis",
+            DiscussionOrchestrator.busyFailureCause(ProviderFailure("Kredit habis (HTTP 402)", httpCode = 402))
+        )
+        assertEquals(
+            "Timeout > 5000ms",
+            DiscussionOrchestrator.busyFailureCause(ProviderFailure("Timeout > 5000ms", timedOut = true))
+        )
+        assertEquals(
+            "Koneksi ke provider gagal: reset",
+            DiscussionOrchestrator.busyFailureCause(ProviderFailure("Koneksi ke provider gagal: reset"))
+        )
+    }
+
+    @Test
+    fun `busy participant skips without additional delay before next speaker`() = runBlocking {
+        val turns = DiscussionOrchestrator.buildQueue(listOf(participant("a"), participant("b")), 1)
+        val startedAt = System.currentTimeMillis()
+        val outcomes = ArrayList<DiscussionTurnOutcome>()
+        DiscussionOrchestrator.runQueue(
+            turns = turns,
+            delayMillis = 1_000L,
+            onTurnResult = { _, outcome -> outcomes += outcome },
+            performTurn = { turn ->
+                if (turn.participant.slot.id == "a") {
+                    DiscussionTurnOutcome.Busy("HTTP 429 Rate Limit")
+                } else {
+                    DiscussionTurnOutcome.Completed("ok")
+                }
+            }
+        )
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertTrue("no extra pause after busy skip (elapsed=${elapsed}ms)", elapsed < 500)
+        assertTrue(outcomes[0] is DiscussionTurnOutcome.Busy)
+        assertTrue(outcomes[1] is DiscussionTurnOutcome.Completed)
+    }
+
+    @Test
     fun `queue execution continues to next participant after an error`() = runBlocking {
         val turns = DiscussionOrchestrator.buildQueue(listOf(participant("a"), participant("b"), participant("c")), 1)
         val started = ArrayList<String>()
@@ -264,6 +312,7 @@ class DiscussionOrchestratorTest {
                 val summary = when (outcome) {
                     is DiscussionTurnOutcome.Completed -> "ok:${outcome.content}"
                     is DiscussionTurnOutcome.Failed -> "fail:${outcome.message}"
+                    is DiscussionTurnOutcome.Busy -> "busy:${outcome.cause}"
                 }
                 outcomes += turn.participant.slot.id to summary
             },

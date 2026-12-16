@@ -29,6 +29,7 @@ import ai.bayurizki.oplosan.network.PersonaPrompting
 import ai.bayurizki.oplosan.network.ProviderFailure
 import ai.bayurizki.oplosan.network.RouteEvent
 import ai.bayurizki.oplosan.network.WaterfallRouter
+import ai.bayurizki.oplosan.util.AppConsoleLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -461,6 +462,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     onTurnStart = { turn ->
                         turnCounter += 1
                         activeStreamId = UUID.randomUUID().toString()
+                        AppConsoleLogger.info(
+                            "DISKUSI",
+                            "Giliran ${turnCounter}/${totalTurns} ronde ${turn.round}/${totalRounds}: " +
+                                "${turn.participant.slot.label} (${turn.participant.model})" +
+                                (turn.role?.let { " role=${it.label}" } ?: "")
+                        )
                         _draft.value = ChatDraft(
                             streamId = activeStreamId,
                             sessionId = sessionId,
@@ -493,12 +500,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 meta = meta,
                                 status = if (outcome.partial) MessageStatus.PARTIAL else MessageStatus.COMPLETED
                             )
-                            is DiscussionTurnOutcome.Failed -> repository.addAssistantMessage(
+                            is DiscussionTurnOutcome.Busy -> repository.addSystemNotice(
                                 sessionId = sessionId,
-                                content = outcome.message,
-                                meta = meta,
-                                status = MessageStatus.ERROR
+                                content = DiscussionOrchestrator.busyNotice(turn.participant.slot.label)
                             )
+                            is DiscussionTurnOutcome.Failed -> {
+                                AppConsoleLogger.warn(
+                                    "DISKUSI",
+                                    "Giliran ${turn.participant.slot.label} gagal: ${outcome.message}; skip peserta berikutnya."
+                                )
+                                repository.addSystemNotice(
+                                    sessionId = sessionId,
+                                    content = DiscussionOrchestrator.busyNotice(turn.participant.slot.label)
+                                )
+                            }
                         }
                     }
                 )
@@ -577,7 +592,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 null
             }
-            container.apiClient.stream(slot, participant.model, request, maxTokens).collect { event ->
+            container.apiClient.stream(
+                slot = slot,
+                model = participant.model,
+                messages = request,
+                maxTokens = maxTokens,
+                firstTokenTimeoutMs = DiscussionOrchestrator.FIRST_TOKEN_TIMEOUT_MS
+            ).collect { event ->
                 when (event) {
                     is ApiStreamEvent.Delta -> {
                         if (accumulated.isEmpty()) container.healthStore.markReady(slot.id)
@@ -623,13 +644,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val text = accumulated.toString()
         if (error != null) {
             applyDiscussionHealthFailure(slot, error)
+            val cause = DiscussionOrchestrator.busyFailureCause(error)
             if (text.isNotBlank()) {
+                AppConsoleLogger.warn(
+                    "DISKUSI",
+                    "Aliran ${slot.label} (${participant.model}) terputus setelah token pertama: $cause"
+                )
                 return DiscussionTurnOutcome.Completed(text, partial = true)
             }
-            return DiscussionTurnOutcome.Failed(error.message, error.httpCode)
+            AppConsoleLogger.warn(
+                "DISKUSI",
+                "Skip ${slot.label} (${participant.model}): $cause; lanjut peserta berikutnya tanpa jeda."
+            )
+            return DiscussionTurnOutcome.Busy(cause)
         }
         if (text.isBlank()) {
-            return DiscussionTurnOutcome.Failed("Provider mengembalikan respons kosong.")
+            AppConsoleLogger.warn(
+                "DISKUSI",
+                "Skip ${slot.label} (${participant.model}): Respons kosong; lanjut peserta berikutnya tanpa jeda."
+            )
+            return DiscussionTurnOutcome.Busy("Respons kosong")
         }
         container.healthStore.markReady(slot.id)
         return DiscussionTurnOutcome.Completed(text)

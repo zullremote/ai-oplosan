@@ -33,6 +33,9 @@ data class DiscussionTurn(
 sealed interface DiscussionTurnOutcome {
     data class Completed(val content: String, val partial: Boolean = false) : DiscussionTurnOutcome
     data class Failed(val message: String, val httpCode: Int? = null) : DiscussionTurnOutcome
+
+    /** Participant timed out / got HTTP 429/402 / had a network issue; skip casually to the next. */
+    data class Busy(val cause: String) : DiscussionTurnOutcome
 }
 
 /**
@@ -44,6 +47,7 @@ sealed interface DiscussionTurnOutcome {
  */
 object DiscussionOrchestrator {
     const val INTER_TURN_DELAY_MS = 1500L
+    const val FIRST_TOKEN_TIMEOUT_MS = 5_000L
     const val DEFAULT_ROUNDS = DiscussionSettingsState.DEFAULT_ROUNDS
     val ROUND_OPTIONS: List<Int> = DiscussionSettingsState.ROUND_OPTIONS
     const val TONGKRONGAN_MAX_TOKENS = PersonaPrompting.TONGKRONGAN_MAX_TOKENS
@@ -89,6 +93,19 @@ object DiscussionOrchestrator {
             HealthKind.COOLDOWN_429 -> now >= entry.untilMillis
             HealthKind.QUOTA_EXHAUSTED, HealthKind.UNVERIFIED -> false
         }
+    }
+
+    /** Casual skip note stored as a system bubble when a participant is busy or fails fast. */
+    fun busyNotice(providerLabel: String): String = "Lanjut dulu, $providerLabel sedang sibuk"
+
+    /** Human-readable original failure reason for App Console Log. */
+    fun busyFailureCause(failure: ProviderFailure): String = when {
+        failure.timedOut || failure.message.startsWith("Timeout > ") ->
+            "Timeout > ${FIRST_TOKEN_TIMEOUT_MS}ms"
+        failure.httpCode == 429 -> "HTTP 429 Rate Limit"
+        failure.httpCode == 402 -> "HTTP 402 Quota Habis"
+        failure.httpCode != null -> "HTTP ${failure.httpCode} ${failure.message}"
+        else -> failure.message
     }
 
     /** Assigns Tongkrongan roles automatically by the active participants' checked order. */
@@ -196,9 +213,10 @@ object DiscussionOrchestrator {
         onTurnResult: suspend (DiscussionTurn, DiscussionTurnOutcome) -> Unit = { _, _ -> },
         performTurn: suspend (DiscussionTurn) -> DiscussionTurnOutcome
     ) {
+        var skipDelayForNext = false
         turns.forEachIndexed { index, turn ->
             onTurnStart(turn)
-            if (index > 0 && delayMillis > 0) delay(delayMillis)
+            if (index > 0 && delayMillis > 0 && !skipDelayForNext) delay(delayMillis)
             val outcome = try {
                 performTurn(turn)
             } catch (ce: CancellationException) {
@@ -209,6 +227,9 @@ object DiscussionOrchestrator {
                 )
             }
             onTurnResult(turn, outcome)
+            // Busy/failed participants are skipped without adding another inter-speaker pause.
+            skipDelayForNext = outcome is DiscussionTurnOutcome.Busy ||
+                outcome is DiscussionTurnOutcome.Failed
         }
     }
 }

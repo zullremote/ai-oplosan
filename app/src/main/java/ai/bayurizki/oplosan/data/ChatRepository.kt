@@ -99,6 +99,32 @@ class ChatRepository(private val db: OplosanDatabase) {
         return if (inserted) id else null
     }
 
+    /** Inserts a compact centered system notice (for example a busy-skip note) into a session. */
+    suspend fun addSystemNotice(sessionId: String, content: String): String? {
+        val id = UUID.randomUUID().toString()
+        val message = MessageEntity(
+            id = id,
+            sessionId = sessionId,
+            role = MessageRole.SYSTEM,
+            content = content,
+            status = MessageStatus.COMPLETED,
+            createdAt = System.currentTimeMillis() + 1
+        )
+        var inserted = false
+        db.withTransaction {
+            if (dao.sessionExists(sessionId)) {
+                dao.insertMessage(message)
+                dao.updateSessionTitle(
+                    sessionId,
+                    dao.getSession(sessionId)?.title ?: DEFAULT_TITLE,
+                    System.currentTimeMillis()
+                )
+                inserted = true
+            }
+        }
+        return if (inserted) id else null
+    }
+
     /** Deletes a session and every attachment file that no other message references. */
     suspend fun deleteSession(sessionId: String) {
         val remainingPaths = HashSet<String>()

@@ -49,6 +49,9 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -157,6 +160,10 @@ import ai.bayurizki.oplosan.ui.components.MarkdownText
 import ai.bayurizki.oplosan.ui.components.PillBadge
 import ai.bayurizki.oplosan.update.ApkInstaller
 import ai.bayurizki.oplosan.update.UpdateInfo
+import ai.bayurizki.oplosan.util.AppConsoleLogger
+import ai.bayurizki.oplosan.util.ConsoleFilter
+import ai.bayurizki.oplosan.util.ConsoleLevel
+import ai.bayurizki.oplosan.util.ConsoleLogEntry
 import ai.bayurizki.oplosan.util.formatBytes
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
@@ -165,9 +172,11 @@ import ai.bayurizki.oplosan.ui.theme.OplosanBlue
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueDark
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
+import ai.bayurizki.oplosan.ui.theme.OplosanCodeBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanBorderStrong
 import ai.bayurizki.oplosan.ui.theme.OplosanRed
+import ai.bayurizki.oplosan.ui.theme.OplosanRedBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanRedDark
 import ai.bayurizki.oplosan.ui.theme.OplosanRedSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanSlateSoft
@@ -185,7 +194,8 @@ private enum class DisplayStatus { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNCONFI
 enum class SettingsTab(val label: String, val icon: ImageVector) {
     GENERAL("General", Icons.Rounded.Tune),
     API_KEYS("API Key", Icons.Rounded.Key),
-    ABOUT("Tentang", Icons.Rounded.Info)
+    ABOUT("Tentang", Icons.Rounded.Info),
+    LOG("Log", Icons.Rounded.Terminal)
 }
 
 @Composable
@@ -198,6 +208,7 @@ fun SettingsScreen(
     val health by viewModel.health.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val testingSlotIds by viewModel.testingSlotIds.collectAsStateWithLifecycle()
+    val logEntries by AppConsoleLogger.entries.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -469,6 +480,25 @@ fun SettingsScreen(
 
                         item(key = "security") {
                             SecurityCard()
+                        }
+                    }
+
+                    SettingsTab.LOG -> {
+                        item(key = "log-console") {
+                            LogConsoleCard(
+                                entries = logEntries,
+                                onCopy = { text ->
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("AI Oplosan Log", AppConsoleLogger.sanitize(text))
+                                    )
+                                    scope.launch { snackbarHostState.showSnackbar("Log console disalin.") }
+                                },
+                                onClear = {
+                                    AppConsoleLogger.clear()
+                                    scope.launch { snackbarHostState.showSnackbar("Log console dibersihkan.") }
+                                }
+                            )
                         }
                     }
                 }
@@ -1275,6 +1305,207 @@ private fun SettingsTabBar(selected: SettingsTab, onSelect: (SettingsTab) -> Uni
                 }
             }
             HorizontalDivider(color = OplosanBorder)
+        }
+    }
+}
+
+@Composable
+private fun LogConsoleCard(
+    entries: List<ConsoleLogEntry>,
+    onCopy: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    var filterName by rememberSaveable { mutableStateOf(ConsoleFilter.ALL.name) }
+    val filter = runCatching { ConsoleFilter.valueOf(filterName) }.getOrDefault(ConsoleFilter.ALL)
+    var autoScroll by rememberSaveable { mutableStateOf(true) }
+    val visible = remember(entries, filter) { AppConsoleLogger.filtered(entries, filter) }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(visible.size, filter, autoScroll, entries.size) {
+        if (autoScroll && visible.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OplosanBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Log Console",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Text(
+                        text = "Maksimal ${AppConsoleLogger.MAX_ENTRIES} baris terakhir di memori. API Key otomatis di-masking.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary
+                    )
+                }
+                PillBadge(
+                    text = "${visible.size}/${entries.size}",
+                    containerColor = OplosanSlateSoft,
+                    contentColor = OplosanTextSecondary
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ConsoleFilter.entries.forEach { option ->
+                    val selected = option == filter
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(if (selected) OplosanBlue else OplosanSlateSoft)
+                            .clickable { filterName = option.name }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) OplosanWhite else OplosanTextSecondary
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "Auto-scroll",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = OplosanTextSecondary
+                )
+                Spacer(Modifier.width(4.dp))
+                Switch(
+                    checked = autoScroll,
+                    onCheckedChange = { autoScroll = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OplosanWhite,
+                        checkedTrackColor = OplosanBlue,
+                        uncheckedThumbColor = OplosanWhite,
+                        uncheckedTrackColor = OplosanBorderStrong
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = OplosanCodeBackground,
+                border = BorderStroke(1.dp, OplosanBorder)
+            ) {
+                if (visible.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Belum ada log.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = OplosanTextMuted
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        visible.forEach { entry ->
+                            val lineColor = when (entry.level) {
+                                ConsoleLevel.INFO -> Color(0xFFE2E8F0)
+                                ConsoleLevel.WARN -> Color(0xFFFBBF24)
+                                ConsoleLevel.ERROR -> Color(0xFFF87171)
+                            }
+                            Text(
+                                text = entry.format(),
+                                color = lineColor,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCopy(AppConsoleLogger.formatEntries(visible)) },
+                    enabled = visible.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OplosanBlueBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Salin Log",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OplosanBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onClear,
+                    enabled = entries.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OplosanRedBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Bersihkan Log",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OplosanRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }
