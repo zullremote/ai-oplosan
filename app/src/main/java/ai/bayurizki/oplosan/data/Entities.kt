@@ -29,6 +29,8 @@ data class MessageEntity(
     val providerLabel: String? = null,
     val model: String? = null,
     val mode: String? = null,
+    /** Automatic Tongkrongan role label for Diskusi AI replies, e.g. `Si Receh`. */
+    val discussionRole: String? = null,
     val fallback: Boolean = false,
     /** COMPLETED, STOPPED or PARTIAL. */
     val status: String = "COMPLETED",

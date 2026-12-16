@@ -24,8 +24,75 @@ object SessionType {
 object DiscussionFormat {
     const val HEADER_SEPARATOR = "\u2022"
 
-    /** WhatsApp-style in-bubble header: `<Label Provider> • <Model ID>`. */
-    fun header(label: String, model: String): String = "$label $HEADER_SEPARATOR $model"
+    /**
+     * WhatsApp-style in-bubble header. In Tongkrongan mode the participant role is included:
+     * `<Label Provider> (Si Receh) • <Model ID>`; Panel Serius uses `<Label Provider> • <Model ID>`.
+     */
+    fun header(label: String, model: String, roleLabel: String? = null): String {
+        val speaker = if (roleLabel.isNullOrBlank()) label else "$label ($roleLabel)"
+        return "$speaker $HEADER_SEPARATOR $model"
+    }
+}
+
+/** Diskusi AI conversation style. Tongkrongan is the default casual group-chat mode. */
+enum class DiscussionStyle(val label: String) {
+    TONGKRONGAN("Tongkrongan"),
+    PANEL_SERIUS("Panel Serius")
+}
+
+/** Automatic casual roles assigned by active participant order in Tongkrongan mode. */
+enum class TongkronganRole(val label: String, val description: String) {
+    SI_RECEH("Si Receh", "suka bercanda, plesetan ringan, santai"),
+    TIM_GAS("Tim Gas", "selalu dukung ide, antusias, optimis"),
+    TIM_MENDING_ENGGAK("Tim Mending Enggak", "skeptis, kontra, cari celah malasnya"),
+    TUKANG_ROAST("Tukang Roast", "nyelekit, sarkas halus, suka meledek pendapat sebelumnya"),
+    SI_KOMPOR("Si Kompor", "suka manas-manasin dan ngadu argumen antar-peserta lain");
+
+    companion object {
+        /** 1: Si Receh, 2: Tim Gas, 3: Tim Mending Enggak, 4: Tukang Roast, 5+: Si Kompor. */
+        fun forParticipantIndex(index: Int): TongkronganRole = when (index.coerceAtLeast(0)) {
+            0 -> SI_RECEH
+            1 -> TIM_GAS
+            2 -> TIM_MENDING_ENGGAK
+            3 -> TUKANG_ROAST
+            else -> SI_KOMPOR
+        }
+    }
+}
+
+/** Pure UI/ViewModel state for the Diskusi AI settings sheet. */
+data class DiscussionSettingsState(
+    val style: DiscussionStyle = DiscussionStyle.TONGKRONGAN,
+    val rounds: Int = DEFAULT_ROUNDS,
+    val excludedParticipantIds: Set<String> = emptySet()
+) {
+    fun withStyle(style: DiscussionStyle): DiscussionSettingsState = copy(style = style)
+
+    fun withRounds(rounds: Int): DiscussionSettingsState =
+        if (rounds in ROUND_OPTIONS) copy(rounds = rounds) else this
+
+    fun toggleParticipant(id: String): DiscussionSettingsState = copy(
+        excludedParticipantIds = if (id in excludedParticipantIds) {
+            excludedParticipantIds - id
+        } else {
+            excludedParticipantIds + id
+        }
+    )
+
+    fun isSelected(id: String): Boolean = id !in excludedParticipantIds
+
+    fun activeCount(totalReady: Int): Int =
+        (totalReady - excludedParticipantIds.size).coerceAtLeast(0)
+
+    /** TopBar subtitle summary, e.g. `Tongkrongan • 4 Peserta • 1 Ronde`. */
+    fun summary(activeCount: Int): String =
+        "${style.label} $SUMMARY_SEPARATOR $activeCount Peserta $SUMMARY_SEPARATOR $rounds Ronde"
+
+    companion object {
+        const val DEFAULT_ROUNDS = 1
+        val ROUND_OPTIONS: List<Int> = listOf(1, 2, 3)
+        private const val SUMMARY_SEPARATOR = "\u2022"
+    }
 }
 
 /** Theme preference persisted in [SettingsStore]. */

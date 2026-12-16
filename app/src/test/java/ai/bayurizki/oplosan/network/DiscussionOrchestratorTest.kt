@@ -1,7 +1,9 @@
 package ai.bayurizki.oplosan.network
 
 import ai.bayurizki.oplosan.data.AppSettings
+import ai.bayurizki.oplosan.data.DiscussionFormat
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.HealthKind
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.Persona
@@ -9,6 +11,7 @@ import ai.bayurizki.oplosan.data.ProviderDefaults
 import ai.bayurizki.oplosan.data.ProviderSlot
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SlotHealth
+import ai.bayurizki.oplosan.data.TongkronganRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -137,7 +140,8 @@ class DiscussionOrchestratorTest {
             history = history,
             current = current,
             persona = persona,
-            instruction = DiscussionOrchestrator.CONCLUSION_INSTRUCTION
+            instruction = DiscussionOrchestrator.CONCLUSION_INSTRUCTION,
+            style = DiscussionStyle.PANEL_SERIUS
         )
 
         assertEquals(2, messages.size)
@@ -160,10 +164,90 @@ class DiscussionOrchestratorTest {
         val messages = DiscussionOrchestrator.buildMessages(
             history = emptyList(),
             current = participant("a"),
-            persona = defaultPersona
+            persona = defaultPersona,
+            style = DiscussionStyle.PANEL_SERIUS
         )
         assertEquals(DiscussionOrchestrator.MODERATOR_SYSTEM_PROMPT, messages[0].content)
         assertFalse(messages[0].content.contains("Karakter aktif"))
+    }
+
+    @Test
+    fun `tongkrongan assigns distinct roles by active participant order and panel serius has none`() {
+        val participants = (1..6).map { index -> participant("p$index", "Provider $index") }
+        val roles = DiscussionOrchestrator.tongkronganRoles(participants)
+        assertEquals(
+            listOf(
+                TongkronganRole.SI_RECEH,
+                TongkronganRole.TIM_GAS,
+                TongkronganRole.TIM_MENDING_ENGGAK,
+                TongkronganRole.TUKANG_ROAST,
+                TongkronganRole.SI_KOMPOR,
+                TongkronganRole.SI_KOMPOR
+            ),
+            participants.map { roles[it.slot.id] }
+        )
+        val tongkronganTurns = DiscussionOrchestrator.buildQueue(participants.take(4), rounds = 2, style = DiscussionStyle.TONGKRONGAN)
+        assertEquals(
+            listOf(
+                TongkronganRole.SI_RECEH,
+                TongkronganRole.TIM_GAS,
+                TongkronganRole.TIM_MENDING_ENGGAK,
+                TongkronganRole.TUKANG_ROAST,
+                TongkronganRole.SI_RECEH,
+                TongkronganRole.TIM_GAS,
+                TongkronganRole.TIM_MENDING_ENGGAK,
+                TongkronganRole.TUKANG_ROAST
+            ),
+            tongkronganTurns.map { it.role }
+        )
+        val seriousTurns = DiscussionOrchestrator.buildQueue(participants.take(3), rounds = 1, style = DiscussionStyle.PANEL_SERIUS)
+        assertTrue(seriousTurns.all { it.role == null })
+    }
+
+    @Test
+    fun `tongkrongan system prompt enforces casual short replies for the assigned role`() {
+        val persona = Persona(
+            id = "custom_1",
+            name = "Analis Kritis",
+            description = "Kritis",
+            systemPrompt = "Tetap objektif."
+        )
+        val current = participant("gemini", "Google Gemini", "gemini-3.8-flash")
+        val messages = DiscussionOrchestrator.buildMessages(
+            history = emptyList(),
+            current = current,
+            persona = persona,
+            style = DiscussionStyle.TONGKRONGAN,
+            role = TongkronganRole.SI_RECEH
+        )
+        assertEquals(2, messages.size)
+        val system = messages[0].content
+        assertTrue(system.contains(DiscussionOrchestrator.TONGKRONGAN_SYSTEM_PROMPT))
+        assertTrue(system.contains("gaes"))
+        assertTrue(system.contains("maksimal 1 sampai 2 kalimat"))
+        assertTrue(system.contains("di bawah 30 kata"))
+        assertTrue(system.contains("Dilarang keras"))
+        assertTrue(system.contains("Si Receh"))
+        assertTrue(system.contains(TongkronganRole.SI_RECEH.description))
+        assertTrue(system.contains("Karakter aktif (Analis Kritis): Tetap objektif."))
+        assertFalse(system.contains(DiscussionOrchestrator.MODERATOR_SYSTEM_PROMPT))
+        assertEquals(120, DiscussionOrchestrator.TONGKRONGAN_MAX_TOKENS)
+    }
+
+    @Test
+    fun `bubble header includes role only when provided`() {
+        assertEquals(
+            "Google Gemini (Si Receh) \u2022 gemini-3.8-flash",
+            DiscussionFormat.header("Google Gemini", "gemini-3.8-flash", "Si Receh")
+        )
+        assertEquals(
+            "Google Gemini \u2022 gemini-3.8-flash",
+            DiscussionFormat.header("Google Gemini", "gemini-3.8-flash", null)
+        )
+        assertEquals(
+            "Google Gemini \u2022 gemini-3.8-flash",
+            DiscussionFormat.header("Google Gemini", "gemini-3.8-flash", "   ")
+        )
     }
 
     @Test

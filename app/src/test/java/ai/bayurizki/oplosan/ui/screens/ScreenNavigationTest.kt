@@ -1,5 +1,7 @@
 package ai.bayurizki.oplosan.ui.screens
 
+import ai.bayurizki.oplosan.data.DiscussionSettingsState
+import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.data.SessionType
 import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
@@ -97,5 +99,33 @@ class ScreenNavigationTest {
         // Ensure all accent entries are reachable deterministically.
         val reached = (0 until 200).map { DiscussionParticipantStyle.accentFor("participant-$it") }.toSet()
         assertEquals(ParticipantAccent.entries.toSet(), reached)
+    }
+
+    @Test
+    fun `discussion settings state defaults to tongkrongan and updates style rounds participants`() {
+        val initial = DiscussionSettingsState()
+        assertEquals(DiscussionStyle.TONGKRONGAN, initial.style)
+        assertEquals(1, initial.rounds)
+        assertTrue(initial.excludedParticipantIds.isEmpty())
+        assertEquals("Tongkrongan \u2022 4 Peserta \u2022 1 Ronde", initial.summary(4))
+
+        val serious = initial.withStyle(DiscussionStyle.PANEL_SERIUS).withRounds(2)
+        assertEquals(DiscussionStyle.PANEL_SERIUS, serious.style)
+        assertEquals(2, serious.rounds)
+        assertEquals("Panel Serius \u2022 3 Peserta \u2022 2 Ronde", serious.summary(3))
+
+        // Invalid round options are ignored.
+        assertEquals(1, initial.withRounds(0).rounds)
+        assertEquals(1, initial.withRounds(4).rounds)
+        assertEquals(3, initial.withRounds(3).rounds)
+
+        val toggled = initial.toggleParticipant("gemini").toggleParticipant("arena_2")
+        assertTrue(toggled.excludedParticipantIds.containsAll(listOf("gemini", "arena_2")))
+        assertTrue(toggled.isSelected("opencode"))
+        assertEquals(4, toggled.activeCount(6))
+        assertEquals("Tongkrongan \u2022 4 Peserta \u2022 1 Ronde", toggled.withStyle(DiscussionStyle.TONGKRONGAN).summary(toggled.activeCount(6)))
+        val restored = toggled.toggleParticipant("gemini").toggleParticipant("arena_2")
+        assertTrue(restored.excludedParticipantIds.isEmpty())
+        assertTrue(restored.isSelected("gemini"))
     }
 }

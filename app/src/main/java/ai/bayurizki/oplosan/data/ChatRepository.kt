@@ -83,6 +83,7 @@ class ChatRepository(private val db: OplosanDatabase) {
             providerLabel = meta.providerLabel,
             model = meta.model,
             mode = meta.mode.name,
+            discussionRole = meta.discussionRole,
             fallback = meta.fallback,
             status = status,
             createdAt = System.currentTimeMillis() + 1
@@ -158,7 +159,9 @@ data class ResponseMeta(
     val providerLabel: String,
     val model: String,
     val mode: RoutingMode,
-    val fallback: Boolean
+    val fallback: Boolean,
+    /** Automatic Tongkrongan role label, e.g. `Si Receh`; null in Panel Serius mode. */
+    val discussionRole: String? = null
 ) {
     /** Arena Key 1-3 replies stay clean: no provider/key badge is rendered in the chat bubble. */
     val showInChatBadge: Boolean

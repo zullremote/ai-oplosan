@@ -158,4 +158,14 @@ class OpenAiParserTest {
         val content = JSONObject(body).getJSONArray("messages").getJSONObject(0).get("content")
         assertEquals("Halo", content)
     }
+
+    @Test
+    fun `request body includes max_tokens only when provided`() {
+        val messages = listOf(ApiMessage(role = "user", content = "hallo gaes"))
+        val limited = JSONObject(ChatApiClient.buildRequestBody("mock-model", messages, maxTokens = 120))
+        assertEquals(120, limited.getInt("max_tokens"))
+
+        val normal = JSONObject(ChatApiClient.buildRequestBody("mock-model", messages))
+        assertFalse(normal.has("max_tokens"))
+    }
 }

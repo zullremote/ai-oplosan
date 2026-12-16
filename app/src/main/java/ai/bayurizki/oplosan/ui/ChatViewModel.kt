@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import ai.bayurizki.oplosan.OplosanApp
 import ai.bayurizki.oplosan.data.ChatRepository
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionSettingsState
+import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.MessageEntity
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.MessageStatus
@@ -15,6 +17,7 @@ import ai.bayurizki.oplosan.data.ResponseMeta
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.data.SessionType
+import ai.bayurizki.oplosan.data.TongkronganRole
 import ai.bayurizki.oplosan.media.ImageUtils
 import ai.bayurizki.oplosan.network.ApiMessage
 import ai.bayurizki.oplosan.network.ApiStreamEvent
@@ -117,13 +120,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
-    /** Participant slots temporarily unchecked for the current Diskusi AI session. */
-    private val _excludedParticipantIds = MutableStateFlow<Set<String>>(emptySet())
-    val excludedParticipantIds: StateFlow<Set<String>> = _excludedParticipantIds.asStateFlow()
-
-    /** Automatic discussion rounds per prompt (1, 2, or 3), default 1. */
-    private val _discussionRounds = MutableStateFlow(DiscussionOrchestrator.DEFAULT_ROUNDS)
-    val discussionRounds: StateFlow<Int> = _discussionRounds.asStateFlow()
+    /** Diskusi AI settings sheet state: style, rounds, and temporary participant exclusions. */
+    private val _discussionSettings = MutableStateFlow(DiscussionSettingsState())
+    val discussionSettings: StateFlow<DiscussionSettingsState> = _discussionSettings.asStateFlow()
 
     private var streamJob: Job? = null
 
@@ -150,15 +149,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleDiscussionParticipant(id: String) {
-        _excludedParticipantIds.update { current ->
-            if (id in current) current - id else current + id
-        }
+        _discussionSettings.update { it.toggleParticipant(id) }
     }
 
     fun setDiscussionRounds(rounds: Int) {
-        if (rounds in DiscussionOrchestrator.ROUND_OPTIONS) {
-            _discussionRounds.value = rounds
-        }
+        _discussionSettings.update { it.withRounds(rounds) }
+    }
+
+    fun setDiscussionStyle(style: DiscussionStyle) {
+        _discussionSettings.update { it.withStyle(style) }
     }
 
     fun attachImage(uri: Uri, cleanupFile: File? = null) {
@@ -266,7 +265,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 targetSessionId = currentId
             }
             if (normalizedType == SessionType.DISKUSI) {
-                launchDiscussion(targetSessionId, rounds = _discussionRounds.value)
+                launchDiscussion(targetSessionId, rounds = _discussionSettings.value.rounds)
             } else {
                 launchGeneration(targetSessionId)
             }
@@ -279,7 +278,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val current = _draft.value
         if (current != null && current.sessionId == sessionId && current.isGenerating) return
         if (_currentSessionType.value == SessionType.DISKUSI) {
-            launchDiscussion(sessionId, rounds = _discussionRounds.value)
+            launchDiscussion(sessionId, rounds = _discussionSettings.value.rounds)
         } else {
             launchGeneration(sessionId)
         }
@@ -337,8 +336,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _input.value = ""
         _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
         _pendingAttachments.value = emptyList()
-        _excludedParticipantIds.value = emptySet()
-        _discussionRounds.value = DiscussionOrchestrator.DEFAULT_ROUNDS
+        _discussionSettings.value = DiscussionSettingsState()
     }
 
     /** Switches between the dedicated Chat AI and Diskusi AI screens and loads matching history. */
@@ -353,8 +351,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _input.value = ""
             _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
             _pendingAttachments.value = emptyList()
-            _excludedParticipantIds.value = emptySet()
-            _discussionRounds.value = DiscussionOrchestrator.DEFAULT_ROUNDS
+            _discussionSettings.value = DiscussionSettingsState()
         }
         _currentSessionType.value = normalizedType
         val cached = if (normalizedType == SessionType.DISKUSI) {
@@ -404,17 +401,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun activeDiscussionParticipants(): List<DiscussionParticipant> {
         val settings = container.settingsStore.settings.value
         val health = container.healthStore.health.value
-        val excluded = _excludedParticipantIds.value
+        val excluded = _discussionSettings.value.excludedParticipantIds
         return DiscussionOrchestrator.readyParticipants(settings, health)
             .filterNot { it.slot.id in excluded }
     }
 
-    private fun participantMeta(participant: DiscussionParticipant): ResponseMeta = ResponseMeta(
+    private fun participantMeta(
+        participant: DiscussionParticipant,
+        role: TongkronganRole? = null
+    ): ResponseMeta = ResponseMeta(
         providerId = participant.slot.id,
         providerLabel = participant.slot.label,
         model = participant.model,
         mode = RoutingMode.DISKUSI,
-        fallback = false
+        fallback = false,
+        discussionRole = role?.label
     )
 
     private fun launchDiscussion(
@@ -440,7 +441,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val turns = DiscussionOrchestrator.buildQueue(participants, rounds)
+        val style = _discussionSettings.value.style
+        val turns = DiscussionOrchestrator.buildQueue(participants, rounds, style)
         if (turns.isEmpty()) return
         val totalTurns = turns.size
         val totalRounds = turns.maxOf { it.round }
@@ -463,7 +465,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             streamId = activeStreamId,
                             sessionId = sessionId,
                             phase = DraftPhase.ROUTING,
-                            meta = participantMeta(turn.participant),
+                            meta = participantMeta(turn.participant, turn.role),
                             attemptLabel = turn.participant.slot.label,
                             discussion = true,
                             round = turn.round,
@@ -478,11 +480,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             streamId = activeStreamId,
                             turn = turn,
                             persona = persona,
-                            instruction = instruction
+                            instruction = instruction,
+                            style = style
                         )
                     },
                     onTurnResult = { turn, outcome ->
-                        val meta = participantMeta(turn.participant)
+                        val meta = participantMeta(turn.participant, turn.role)
                         when (outcome) {
                             is DiscussionTurnOutcome.Completed -> repository.addAssistantMessage(
                                 sessionId = sessionId,
@@ -527,11 +530,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamId: String,
         turn: DiscussionTurn,
         persona: Persona,
-        instruction: String?
+        instruction: String?,
+        style: DiscussionStyle
     ): DiscussionTurnOutcome {
         val participant = turn.participant
         val slot = participant.slot
-        val meta = participantMeta(participant)
+        val meta = participantMeta(participant, turn.role)
         val history = repository.getMessages(sessionId)
         val entries = history.mapNotNull { message ->
             when (message.role) {
@@ -560,13 +564,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             history = entries,
             current = participant,
             persona = persona,
-            instruction = instruction
+            instruction = instruction,
+            style = style,
+            role = turn.role
         )
 
         val accumulated = StringBuilder()
         var failure: ProviderFailure? = null
         try {
-            container.apiClient.stream(slot, participant.model, request).collect { event ->
+            val maxTokens = if (style == DiscussionStyle.TONGKRONGAN) {
+                DiscussionOrchestrator.TONGKRONGAN_MAX_TOKENS
+            } else {
+                null
+            }
+            container.apiClient.stream(slot, participant.model, request, maxTokens).collect { event ->
                 when (event) {
                     is ApiStreamEvent.Delta -> {
                         if (accumulated.isEmpty()) container.healthStore.markReady(slot.id)

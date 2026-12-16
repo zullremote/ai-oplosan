@@ -90,7 +90,7 @@ fun MessageBubble(
         UserMessageBubble(message = message, onCopy = onCopy)
     } else {
         val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
-        val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.fallback) {
+        val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.discussionRole, message.fallback) {
             responseMetaFor(message)
         }
         if (message.status == MessageStatus.ERROR) {
@@ -600,7 +600,8 @@ private fun responseMetaFor(message: MessageEntity): ResponseMeta? {
             providerLabel = label,
             model = model,
             mode = runCatching { RoutingMode.valueOf(message.mode.orEmpty()) }.getOrDefault(RoutingMode.OPLOSAN),
-            fallback = message.fallback
+            fallback = message.fallback,
+            discussionRole = message.discussionRole
         )
     } else {
         null
@@ -620,7 +621,7 @@ private fun DiscussionParticipantHeader(meta: ResponseMeta?) {
     val key = DiscussionParticipantStyle.keyFor(meta.providerId, meta.providerLabel, meta.model)
     val accent = DiscussionParticipantStyle.colorFor(key)
     Text(
-        text = DiscussionFormat.header(meta.providerLabel, meta.model),
+        text = DiscussionFormat.header(meta.providerLabel, meta.model, meta.discussionRole),
         color = accent,
         style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Default),
         fontWeight = FontWeight.ExtraBold,
@@ -641,7 +642,7 @@ fun DiscussionMessageBubble(
     onCopy: (text: String, label: String) -> Unit
 ) {
     val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
-    val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.fallback) {
+    val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.discussionRole, message.fallback) {
         responseMetaFor(message)
     }
     if (message.status == MessageStatus.ERROR) {

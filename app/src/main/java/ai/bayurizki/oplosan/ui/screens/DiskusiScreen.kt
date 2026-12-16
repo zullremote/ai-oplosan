@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,32 +32,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -75,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +84,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -94,10 +94,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionSettingsState
+import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.MessageEntity
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.Persona
-import ai.bayurizki.oplosan.data.PersonaDefaults
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.data.SessionType
@@ -109,6 +110,8 @@ import ai.bayurizki.oplosan.ui.components.ChatBackgroundSurface
 import ai.bayurizki.oplosan.ui.components.DiscussionDraftBubble
 import ai.bayurizki.oplosan.ui.components.DiscussionMessageBubble
 import ai.bayurizki.oplosan.ui.components.MessageBubble
+import ai.bayurizki.oplosan.ui.components.PersonaSelector
+import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
 import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
@@ -131,7 +134,11 @@ import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 import kotlinx.coroutines.launch
 
-/** Dedicated Diskusi AI panel: multi-agent group discussion with compact participant header. */
+/**
+ * Dedicated Diskusi AI panel. The area under the TopBar is intentionally super clean: style,
+ * rounds, persona and participants live inside the "Pengaturan Diskusi" bottom sheet opened from
+ * the gear icon, while the dynamic subtitle summarizes the active settings.
+ */
 @Composable
 fun DiskusiScreen(
     onOpenSettings: () -> Unit,
@@ -150,8 +157,7 @@ fun DiskusiScreen(
     val initialized by viewModel.initialized.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val health by settingsViewModel.health.collectAsStateWithLifecycle()
-    val excludedParticipantIds by viewModel.excludedParticipantIds.collectAsStateWithLifecycle()
-    val discussionRounds by viewModel.discussionRounds.collectAsStateWithLifecycle()
+    val discussionSettings by viewModel.discussionSettings.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -159,11 +165,12 @@ fun DiskusiScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
+    var sessionToDelete by remember { mutableStateOf<SessionEntity?>(null) }
+    var showDiscussionSettings by rememberSaveable { mutableStateOf(false) }
+
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
-
-    var sessionToDelete by remember { mutableStateOf<SessionEntity?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { message ->
@@ -186,6 +193,10 @@ fun DiskusiScreen(
     val readyParticipants = remember(settings.providers, settings.arenaModel, health) {
         DiscussionOrchestrator.readyParticipants(settings, health)
     }
+    val activeParticipants = remember(readyParticipants, discussionSettings.excludedParticipantIds) {
+        readyParticipants.filter { discussionSettings.isSelected(it.slot.id) }
+    }
+    val summary = discussionSettings.summary(activeParticipants.size)
     val showDiscussionActions = !isGenerating &&
         messages.any { it.role == MessageRole.ASSISTANT && it.mode == RoutingMode.DISKUSI.name }
     val typingStatus = visibleDraft
@@ -234,17 +245,10 @@ fun DiskusiScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 DiskusiTopBar(
-                    participants = readyParticipants,
-                    excludedIds = excludedParticipantIds,
-                    rounds = discussionRounds,
-                    personas = settings.personas,
-                    activePersonaId = settings.activePersonaId,
+                    summary = summary,
                     onMenuClick = { scope.launch { drawerState.open() } },
-                    onNewDiscussion = { viewModel.newConversation(SessionType.DISKUSI) },
-                    onToggleParticipant = viewModel::toggleDiscussionParticipant,
-                    onRoundsChange = viewModel::setDiscussionRounds,
-                    onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
-                    onOpenApiKeySettings = onOpenApiKeySettings
+                    onSettingsClick = { showDiscussionSettings = true },
+                    onNewDiscussion = { viewModel.newConversation(SessionType.DISKUSI) }
                 )
             },
             bottomBar = {
@@ -296,6 +300,20 @@ fun DiskusiScreen(
                 }
             }
         }
+    }
+
+    if (showDiscussionSettings) {
+        DiscussionSettingsSheet(
+            state = discussionSettings,
+            participants = readyParticipants,
+            personas = settings.personas,
+            activePersonaId = settings.activePersonaId,
+            onDismiss = { showDiscussionSettings = false },
+            onStyleChange = viewModel::setDiscussionStyle,
+            onRoundsChange = viewModel::setDiscussionRounds,
+            onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
+            onToggleParticipant = viewModel::toggleDiscussionParticipant
+        )
     }
 
     val pendingDelete = sessionToDelete
@@ -357,17 +375,10 @@ fun DiskusiScreen(
 
 @Composable
 private fun DiskusiTopBar(
-    participants: List<DiscussionParticipant>,
-    excludedIds: Set<String>,
-    rounds: Int,
-    personas: List<Persona>,
-    activePersonaId: String,
+    summary: String,
     onMenuClick: () -> Unit,
-    onNewDiscussion: () -> Unit,
-    onToggleParticipant: (String) -> Unit,
-    onRoundsChange: (Int) -> Unit,
-    onPersonaChange: (String) -> Unit,
-    onOpenApiKeySettings: () -> Unit
+    onSettingsClick: () -> Unit,
+    onNewDiscussion: () -> Unit
 ) {
     Surface(color = OplosanSurface) {
         Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -412,14 +423,31 @@ private fun DiskusiTopBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Panel Multi-Agent",
+                        text = summary,
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 10.5.sp,
                         lineHeight = 13.sp,
                         color = OplosanTextSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                FilledIconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.size(38.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = OplosanSlateSoft,
+                        contentColor = OplosanTextPrimary
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Pengaturan Diskusi",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 FilledIconButton(
                     onClick = onNewDiscussion,
                     modifier = Modifier.size(38.dp),
@@ -436,262 +464,299 @@ private fun DiskusiTopBar(
                     )
                 }
             }
-
-            val selectedCount = participants.count { it.slot.id !in excludedIds }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Groups,
-                    contentDescription = null,
-                    tint = OplosanAmber,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Peserta Diskusi ($selectedCount/${participants.size})",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OplosanTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(4.dp))
-                DiscussionRoundsPill(rounds = rounds, onSelect = onRoundsChange)
-                Spacer(Modifier.width(5.dp))
-                CompactPersonaPicker(
-                    personas = personas,
-                    activePersonaId = activePersonaId,
-                    onSelect = onPersonaChange
-                )
-            }
-
-            if (participants.isEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(OplosanAmberSoft)
-                        .clickable(onClick = onOpenApiKeySettings)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Belum ada peserta berstatus Siap. Uji koneksi provider di Pengaturan.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
-                        color = OplosanAmberText,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    participants.forEach { participant ->
-                        val selected = participant.slot.id !in excludedIds
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) OplosanBlueSoft else OplosanSlateSoft)
-                                .border(
-                                    1.dp,
-                                    if (selected) OplosanBlueBorder else OplosanBorder,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable { onToggleParticipant(participant.slot.id) }
-                                .padding(start = 5.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = if (selected) "Peserta aktif" else "Peserta nonaktif",
-                                tint = if (selected) OplosanBlue else OplosanTextMuted,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = participant.slot.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) OplosanTextPrimary else OplosanTextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
             HorizontalDivider(color = OplosanBorder)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiscussionRoundsPill(rounds: Int, onSelect: (Int) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(
+private fun DiscussionSettingsSheet(
+    state: DiscussionSettingsState,
+    participants: List<DiscussionParticipant>,
+    personas: List<Persona>,
+    activePersonaId: String,
+    onDismiss: () -> Unit,
+    onStyleChange: (DiscussionStyle) -> Unit,
+    onRoundsChange: (Int) -> Unit,
+    onPersonaChange: (String) -> Unit,
+    onToggleParticipant: (String) -> Unit
+) {
+    val activeParticipants = participants.filter { state.isSelected(it.slot.id) }
+    val roleMap = if (state.style == DiscussionStyle.TONGKRONGAN) {
+        DiscussionOrchestrator.tongkronganRoles(activeParticipants)
+    } else {
+        emptyMap()
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = OplosanSurface
+    ) {
+        Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(9.dp))
-                .background(OplosanBlueSoft)
-                .border(1.dp, OplosanBlueBorder, RoundedCornerShape(9.dp))
-                .clickable { expanded = true }
-                .padding(start = 7.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp)
         ) {
-            Text(
-                text = "Putaran $rounds Ronde",
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 9.5.sp,
-                color = OplosanBlueDark,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = "Putaran (1, 2, 3 Ronde)",
-                tint = OplosanBlueDark,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DiscussionOrchestrator.ROUND_OPTIONS.forEach { option ->
-                DropdownMenuItem(
-                    text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OplosanRedSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        tint = OplosanRed,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pengaturan Diskusi",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = OplosanTextPrimary
+                    )
+                    Text(
+                        text = "Atur gaya, putaran, karakter, dan peserta panel.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SettingsSectionLabel("Gaya Diskusi")
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DiscussionStyle.entries.forEach { style ->
+                    val selected = state.style == style
+                    val description = when (style) {
+                        DiscussionStyle.TONGKRONGAN -> "Santai ala grup WhatsApp"
+                        DiscussionStyle.PANEL_SERIUS -> "Diskusi kritis terstruktur"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) OplosanRedSoft else OplosanBackground)
+                            .border(
+                                1.dp,
+                                if (selected) OplosanRedBorder else OplosanBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onStyleChange(style) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) OplosanRedDark else OplosanTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Gaya dipilih",
+                                    tint = OplosanRed,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            color = OplosanTextSecondary
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SettingsSectionLabel("Putaran per Prompt")
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DiscussionSettingsState.ROUND_OPTIONS.forEach { option ->
+                    val selected = state.rounds == option
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) OplosanBlueSoft else OplosanBackground)
+                            .border(
+                                1.dp,
+                                if (selected) OplosanBlueBorder else OplosanBorder,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onRoundsChange(option) }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             text = "$option Ronde",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = OplosanTextPrimary,
-                            fontWeight = if (option == rounds) FontWeight.Bold else FontWeight.Normal
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) OplosanBlueDark else OplosanTextSecondary
                         )
-                    },
-                    onClick = {
-                        onSelect(option)
-                        expanded = false
-                    },
-                    trailingIcon = {
-                        if (option == rounds) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Dipilih",
-                                tint = OplosanBlue,
-                                modifier = Modifier.size(17.dp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SettingsSectionLabel("Karakter / Persona")
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = OplosanBackground,
+                border = BorderStroke(1.dp, OplosanBorder)
+            ) {
+                PersonaSelector(
+                    personas = personas,
+                    activePersonaId = activePersonaId,
+                    onSelect = onPersonaChange,
+                    label = "Karakter aktif",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SettingsSectionLabel("Peserta Diskusi (${activeParticipants.size}/${participants.size} Aktif)")
+            Spacer(Modifier.height(6.dp))
+            if (participants.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OplosanAmberSoft)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Belum ada peserta berstatus Siap. Uji koneksi provider di Pengaturan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = OplosanAmberText
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    participants.forEach { participant ->
+                        val selected = state.isSelected(participant.slot.id)
+                        val role = roleMap[participant.slot.id]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) OplosanBackground else OplosanSlateSoft.copy(alpha = 0.45f))
+                                .border(
+                                    1.dp,
+                                    if (selected) OplosanBlueBorder else OplosanBorder,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { onToggleParticipant(participant.slot.id) }
+                                .padding(start = 4.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = selected,
+                                onCheckedChange = { onToggleParticipant(participant.slot.id) },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = OplosanRed,
+                                    uncheckedColor = OplosanTextMuted,
+                                    checkmarkColor = OplosanWhite
+                                )
                             )
+                            Spacer(Modifier.width(2.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = participant.slot.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) OplosanTextPrimary else OplosanTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = participant.model,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    color = if (selected) OplosanTextSecondary else OplosanTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (state.style == DiscussionStyle.TONGKRONGAN) {
+                                    Spacer(Modifier.height(2.dp))
+                                    if (selected && role != null) {
+                                        val roleColor = DiscussionParticipantStyle.colorFor(participant.slot.id)
+                                        Text(
+                                            text = "${role.label} — ${role.description}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = roleColor,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Tidak ikut diskusi",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontSize = 10.5.sp,
+                                            color = OplosanTextMuted
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
+            ) {
+                Text("Selesai", fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
 @Composable
-private fun CompactPersonaPicker(
-    personas: List<Persona>,
-    activePersonaId: String,
-    onSelect: (String) -> Unit
-) {
-    val active = personas.firstOrNull { it.id == activePersonaId }
-        ?: personas.firstOrNull { it.id == PersonaDefaults.DEFAULT_ID }
-        ?: PersonaDefaults.defaultPersona()
-    val isDefault = active.id == PersonaDefaults.DEFAULT_ID
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier = Modifier.widthIn(max = 116.dp)) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (isDefault) OplosanSlateSoft else OplosanRedSoft)
-                .border(
-                    1.dp,
-                    if (isDefault) OplosanBorder else OplosanRedBorder,
-                    RoundedCornerShape(9.dp)
-                )
-                .clickable { expanded = true }
-                .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.RecordVoiceOver,
-                contentDescription = null,
-                tint = OplosanBlue,
-                modifier = Modifier.size(13.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = active.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isDefault) OplosanTextPrimary else OplosanRedDark,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = "Pilih karakter aktif",
-                tint = if (isDefault) OplosanTextSecondary else OplosanRedDark,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.width(280.dp)
-        ) {
-            personas.forEach { persona ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                text = persona.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = OplosanTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = persona.description.ifBlank { "Tanpa deskripsi." },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.sp,
-                                color = OplosanTextSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
-                    onClick = {
-                        onSelect(persona.id)
-                        expanded = false
-                    },
-                    trailingIcon = {
-                        if (persona.id == active.id) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Karakter aktif",
-                                tint = OplosanRed,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
-                )
-            }
-        }
-    }
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = OplosanTextSecondary,
+        letterSpacing = 0.6.sp
+    )
 }
 
 @Composable
@@ -853,7 +918,7 @@ private fun DiskusiEmptyState() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Tulis topik di bawah. Setiap peserta yang dicentang akan bergiliran menanggapi secara kritis dan objektif.",
+            text = "Tulis topik di bawah. Atur gaya, putaran, karakter, dan peserta lewat ikon roda gigi di pojok kanan atas.",
             style = MaterialTheme.typography.bodyMedium,
             color = OplosanTextSecondary,
             textAlign = TextAlign.Center

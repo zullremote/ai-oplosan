@@ -51,11 +51,12 @@ class ChatApiClient(
     fun stream(
         slot: ProviderSlot,
         model: String,
-        messages: List<ApiMessage>
+        messages: List<ApiMessage>,
+        maxTokens: Int? = null
     ): Flow<ApiStreamEvent> = channelFlow {
         val call: okhttp3.Call
         try {
-            val request = buildRequest(slot, model, messages)
+            val request = buildRequest(slot, model, messages, maxTokens)
             call = client.newCall(request)
         } catch (e: IllegalArgumentException) {
             send(ApiStreamEvent.Error(ProviderFailure("Base URL tidak valid: ${e.message ?: "periksa format URL"}", retryable = false)))
@@ -175,9 +176,14 @@ class ChatApiClient(
         send(ApiStreamEvent.Error(ProviderFailure(message = message, httpCode = null, retryable = true)))
     }
 
-    private fun buildRequest(slot: ProviderSlot, model: String, messages: List<ApiMessage>): Request {
+    private fun buildRequest(
+        slot: ProviderSlot,
+        model: String,
+        messages: List<ApiMessage>,
+        maxTokens: Int? = null
+    ): Request {
         val endpoint = endpointFor(slot.baseUrl)
-        val json = buildRequestBody(model, messages)
+        val json = buildRequestBody(model, messages, maxTokens)
         val builder = Request.Builder()
             .url(endpoint)
             .post(json.toRequestBody(JSON_MEDIA_TYPE))
@@ -214,10 +220,17 @@ class ChatApiClient(
         }
 
         /** Builds the request JSON. Images become OpenAI-style `image_url` data URL parts. */
-        fun buildRequestBody(model: String, messages: List<ApiMessage>): String {
+        fun buildRequestBody(
+            model: String,
+            messages: List<ApiMessage>,
+            maxTokens: Int? = null
+        ): String {
             val root = JSONObject()
             root.put("model", model)
             root.put("stream", true)
+            if (maxTokens != null) {
+                root.put("max_tokens", maxTokens)
+            }
 
             val array = JSONArray()
             messages.forEach { message ->

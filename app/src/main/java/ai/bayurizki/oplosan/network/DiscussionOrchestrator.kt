@@ -3,11 +3,14 @@ package ai.bayurizki.oplosan.network
 import ai.bayurizki.oplosan.data.AppSettings
 import ai.bayurizki.oplosan.data.ArenaModels
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionSettingsState
+import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.HealthKind
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.ProviderDefaults
 import ai.bayurizki.oplosan.data.SlotHealth
+import ai.bayurizki.oplosan.data.TongkronganRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -22,7 +25,9 @@ data class DiscussionHistoryEntry(
 /** One scheduled speaker turn in a group discussion round. */
 data class DiscussionTurn(
     val round: Int,
-    val participant: DiscussionParticipant
+    val participant: DiscussionParticipant,
+    /** Assigned casual role in Tongkrongan mode; null in Panel Serius mode. */
+    val role: TongkronganRole? = null
 )
 
 sealed interface DiscussionTurnOutcome {
@@ -39,14 +44,11 @@ sealed interface DiscussionTurnOutcome {
  */
 object DiscussionOrchestrator {
     const val INTER_TURN_DELAY_MS = 1500L
-    const val DEFAULT_ROUNDS = 1
-    val ROUND_OPTIONS: List<Int> = listOf(1, 2, 3)
-
-    const val MODERATOR_SYSTEM_PROMPT =
-        "Anda adalah salah satu peserta diskusi kelompok multi-AI yang terdiri dari beberapa model. " +
-            "Tanggapi argumen peserta sebelumnya secara ringkas, kritis, dan objektif. " +
-            "Jangan mengulang poin yang sudah disampaikan peserta lain; tambahkan sudut pandang, " +
-            "koreksi, atau bukti baru yang relevan. Sampaikan jawaban dengan bahasa yang jelas dan langsung."
+    const val DEFAULT_ROUNDS = DiscussionSettingsState.DEFAULT_ROUNDS
+    val ROUND_OPTIONS: List<Int> = DiscussionSettingsState.ROUND_OPTIONS
+    const val TONGKRONGAN_MAX_TOKENS = PersonaPrompting.TONGKRONGAN_MAX_TOKENS
+    const val MODERATOR_SYSTEM_PROMPT = PersonaPrompting.MODERATOR_SYSTEM_PROMPT
+    const val TONGKRONGAN_SYSTEM_PROMPT = PersonaPrompting.TONGKRONGAN_SYSTEM_PROMPT
 
     const val DEFAULT_TURN_INSTRUCTION =
         "Berikan tanggapan Anda untuk topik diskusi di atas. Tanggapi argumen peserta sebelumnya " +
@@ -89,14 +91,38 @@ object DiscussionOrchestrator {
         }
     }
 
-    /** Builds the sequential queue: round 1 speakers in order, then round 2, up to [rounds]. */
-    fun buildQueue(participants: List<DiscussionParticipant>, rounds: Int): List<DiscussionTurn> {
+    /** Assigns Tongkrongan roles automatically by the active participants' checked order. */
+    fun tongkronganRoles(participants: List<DiscussionParticipant>): Map<String, TongkronganRole> =
+        participants.mapIndexed { index, participant ->
+            participant.slot.id to TongkronganRole.forParticipantIndex(index)
+        }.toMap()
+
+    /**
+     * Builds the sequential queue: round 1 speakers in order, then round 2, up to [rounds].
+     * In Tongkrongan mode each speaker carries its role according to active participant order.
+     */
+    fun buildQueue(
+        participants: List<DiscussionParticipant>,
+        rounds: Int,
+        style: DiscussionStyle = DiscussionStyle.TONGKRONGAN
+    ): List<DiscussionTurn> {
         val safeRounds = rounds.coerceAtLeast(0)
         if (participants.isEmpty() || safeRounds == 0) return emptyList()
+        val roles = if (style == DiscussionStyle.TONGKRONGAN) {
+            tongkronganRoles(participants)
+        } else {
+            emptyMap()
+        }
         return buildList {
             for (round in 1..safeRounds) {
                 participants.forEach { participant ->
-                    add(DiscussionTurn(round = round, participant = participant))
+                    add(
+                        DiscussionTurn(
+                            round = round,
+                            participant = participant,
+                            role = roles[participant.slot.id]
+                        )
+                    )
                 }
             }
         }
@@ -105,25 +131,21 @@ object DiscussionOrchestrator {
     fun formatHistoryEntry(label: String, model: String, content: String): String =
         "[$label - $model]: ${content.trim()}"
 
-    /** Moderator prompt combined with the active persona's system instruction when present. */
-    fun combinedSystemPrompt(persona: Persona): String {
-        val personaPrompt = persona.systemPrompt.trim()
-        if (personaPrompt.isEmpty()) return MODERATOR_SYSTEM_PROMPT
-        return buildString {
-            append(MODERATOR_SYSTEM_PROMPT)
-            append("\n\nKarakter aktif (")
-            append(persona.name)
-            append("): ")
-            append(personaPrompt)
-        }
-    }
+    /** Moderator or Tongkrongan prompt combined with the active persona's instruction when present. */
+    fun combinedSystemPrompt(
+        persona: Persona,
+        style: DiscussionStyle = DiscussionStyle.PANEL_SERIUS,
+        role: TongkronganRole? = null
+    ): String = PersonaPrompting.discussionSystemPrompt(persona, style, role)
 
     /** Composes the request payload for [current]'s turn from the persisted discussion history. */
     fun buildMessages(
         history: List<DiscussionHistoryEntry>,
         current: DiscussionParticipant,
         persona: Persona,
-        instruction: String? = null
+        instruction: String? = null,
+        style: DiscussionStyle = DiscussionStyle.TONGKRONGAN,
+        role: TongkronganRole? = null
     ): List<ApiMessage> {
         val transcript = history.mapNotNull { entry ->
             val content = entry.content.trim()
@@ -154,7 +176,10 @@ object DiscussionOrchestrator {
         }
 
         return listOf(
-            ApiMessage(role = PersonaPrompting.SYSTEM_ROLE, content = combinedSystemPrompt(persona)),
+            ApiMessage(
+                role = PersonaPrompting.SYSTEM_ROLE,
+                content = PersonaPrompting.discussionSystemPrompt(persona, style, role)
+            ),
             ApiMessage(role = MessageRole.USER, content = prompt)
         )
     }
