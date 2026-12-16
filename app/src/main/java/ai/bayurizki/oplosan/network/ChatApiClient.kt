@@ -77,7 +77,7 @@ class ChatApiClient(
             withContext(Dispatchers.IO) {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
-                        val errorBody = runCatching { response.body?.string() }.getOrNull()
+                        val errorBody = runCatching { response.body?.source()?.readUtf8() }.getOrNull()
                         send(
                             ApiStreamEvent.Error(
                                 OpenAiParser.failureForHttp(
@@ -98,7 +98,8 @@ class ChatApiClient(
 
                     val contentType = response.header("Content-Type").orEmpty().lowercase()
                     if (contentType.contains("application/json") && !contentType.contains("event-stream")) {
-                        val raw = body.string()
+                        // Decode explicitly as UTF-8 so non-ASCII replies stay intact end to end.
+                        val raw = body.source().readUtf8()
                         val parsed = OpenAiParser.parseChunk(raw)
                         when {
                             parsed.failure != null -> send(ApiStreamEvent.Error(parsed.failure))
@@ -115,19 +116,15 @@ class ChatApiClient(
                     var streamFailure: ProviderFailure? = null
 
                     while (true) {
+                        // Okio buffers raw bytes and decodes each COMPLETE line as UTF-8, so a
+                        // multi-byte character (including 4-byte emoji) that straddles network
+                        // chunks is reassembled before decoding instead of becoming U+FFFD.
                         val line = source.readUtf8Line() ?: break
-                        val trimmed = line.trim()
-                        when {
-                            trimmed.isEmpty() -> Unit
-                            trimmed.startsWith(":") -> Unit
-                            trimmed.startsWith("event:") -> Unit
-                            trimmed.startsWith("id:") -> Unit
-                            trimmed.startsWith("retry:") -> Unit
-                            trimmed.startsWith("data:") -> {
-                                val payload = trimmed.substring(5).trim()
-                                if (payload == "[DONE]") break
-                                if (payload.isEmpty() || !payload.startsWith("{")) continue
-                                val parsed = OpenAiParser.parseChunk(payload)
+                        when (val classified = OpenAiParser.classifySseLine(line)) {
+                            SseLine.Ignore -> Unit
+                            SseLine.Done -> break
+                            is SseLine.Payload -> {
+                                val parsed = OpenAiParser.parseChunk(classified.json)
                                 if (parsed.failure != null) {
                                     streamFailure = parsed.failure
                                     break
@@ -135,17 +132,6 @@ class ChatApiClient(
                                 if (parsed.content.isNotEmpty()) send(ApiStreamEvent.Delta(parsed.content))
                                 if (parsed.finishReason != null) finishReason = parsed.finishReason
                             }
-                            trimmed.startsWith("{") -> {
-                                // Tolerate gateways that ignore stream=true and send newline-delimited JSON.
-                                val parsed = OpenAiParser.parseChunk(trimmed)
-                                if (parsed.failure != null) {
-                                    streamFailure = parsed.failure
-                                    break
-                                }
-                                if (parsed.content.isNotEmpty()) send(ApiStreamEvent.Delta(parsed.content))
-                                if (parsed.finishReason != null) finishReason = parsed.finishReason
-                            }
-                            else -> Unit
                         }
                     }
 

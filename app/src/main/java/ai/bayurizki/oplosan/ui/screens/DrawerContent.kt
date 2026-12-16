@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -47,11 +48,13 @@ import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.BuildConfig
 import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.SessionEntity
+import ai.bayurizki.oplosan.data.SessionType
 import ai.bayurizki.oplosan.ui.components.BrandMark
 import ai.bayurizki.oplosan.ui.components.PersonaSelector
 import ai.bayurizki.oplosan.ui.components.PillBadge
 import ai.bayurizki.oplosan.ui.theme.OplosanBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueDark
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanBorder
 import ai.bayurizki.oplosan.ui.theme.OplosanRed
@@ -168,7 +171,7 @@ fun DrawerContent(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "RIWAYAT PERCAKAPAN",
+                text = "RIWAYAT SESI",
                 style = MaterialTheme.typography.labelSmall,
                 color = OplosanTextSecondary,
                 letterSpacing = 0.8.sp,
@@ -221,6 +224,8 @@ fun DrawerContent(
                 )
             }
         } else {
+            val discussionSessions = sessions.filter { it.sessionType == SessionType.DISKUSI }
+            val chatSessions = sessions.filter { it.sessionType != SessionType.DISKUSI }
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -228,13 +233,39 @@ fun DrawerContent(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                items(sessions, key = { it.id }) { session ->
-                    SessionRow(
-                        session = session,
-                        selected = session.id == currentSessionId,
-                        onSelect = { onSelectSession(session.id) },
-                        onDelete = { onDeleteSession(session) }
-                    )
+                if (discussionSessions.isNotEmpty()) {
+                    item(key = "header-diskusi") {
+                        HistorySectionLabel(
+                            label = "DISKUSI AI",
+                            count = discussionSessions.size,
+                            highlighted = true
+                        )
+                    }
+                    items(discussionSessions, key = { "diskusi-${it.id}" }) { session ->
+                        SessionRow(
+                            session = session,
+                            selected = session.id == currentSessionId,
+                            onSelect = { onSelectSession(session.id) },
+                            onDelete = { onDeleteSession(session) }
+                        )
+                    }
+                }
+                if (chatSessions.isNotEmpty()) {
+                    item(key = "header-chat") {
+                        HistorySectionLabel(
+                            label = "PERCAKAPAN",
+                            count = chatSessions.size,
+                            highlighted = false
+                        )
+                    }
+                    items(chatSessions, key = { "chat-${it.id}" }) { session ->
+                        SessionRow(
+                            session = session,
+                            selected = session.id == currentSessionId,
+                            onSelect = { onSelectSession(session.id) },
+                            onDelete = { onDeleteSession(session) }
+                        )
+                    }
                 }
             }
         }
@@ -301,6 +332,44 @@ fun DrawerContent(
 }
 
 @Composable
+private fun HistorySectionLabel(
+    label: String,
+    count: Int,
+    highlighted: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (highlighted) {
+            Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = null,
+                tint = OplosanBlue,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            letterSpacing = 0.7.sp,
+            color = if (highlighted) OplosanBlueDark else OplosanTextMuted,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            color = OplosanTextMuted
+        )
+    }
+}
+
+@Composable
 private fun SessionRow(
     session: SessionEntity,
     selected: Boolean,
@@ -317,17 +386,18 @@ private fun SessionRow(
             .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val isDiscussion = session.sessionType == SessionType.DISKUSI
         Box(
             modifier = Modifier
                 .size(30.dp)
                 .clip(RoundedCornerShape(9.dp))
-                .background(if (selected) OplosanSurface else OplosanSlateSoft),
+                .background(if (selected) OplosanSurface else if (isDiscussion) OplosanBlueSoft else OplosanSlateSoft),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.ChatBubbleOutline,
+                imageVector = if (isDiscussion) Icons.Rounded.Groups else Icons.Rounded.ChatBubbleOutline,
                 contentDescription = null,
-                tint = tint,
+                tint = if (isDiscussion && !selected) OplosanBlue else tint,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -341,13 +411,23 @@ private fun SessionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = formatRelativeTime(session.updatedAt),
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = 11.sp,
-                color = OplosanTextSecondary,
-                maxLines = 1
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isDiscussion) {
+                    PillBadge(
+                        text = SessionType.DISKUSI,
+                        containerColor = OplosanBlueSoft,
+                        contentColor = OplosanBlueDark
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    text = formatRelativeTime(session.updatedAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = OplosanTextSecondary,
+                    maxLines = 1
+                )
+            }
         }
         IconButton(
             onClick = onDelete,

@@ -19,12 +19,38 @@ data class ParsedChunk(
     val failure: ProviderFailure? = null
 )
 
+/** Classification of one already UTF-8-decoded SSE line. */
+sealed interface SseLine {
+    data object Ignore : SseLine
+    data object Done : SseLine
+    data class Payload(val json: String) : SseLine
+}
+
 /** Pure parsing helpers for OpenAI-compatible responses and SSE chunks. */
 object OpenAiParser {
 
     /** HTTP statuses that trigger a waterfall failover before the first token. */
     fun isRetryableHttp(code: Int): Boolean =
         code == 401 || code == 402 || code == 403 || code == 408 || code == 409 || code == 429 || code in 500..599
+
+    /**
+     * Classifies a line that was decoded as a complete UTF-8 line (for example via Okio
+     * `BufferedSource.readUtf8Line()`), so multi-byte characters split across network chunks are
+     * never turned into replacement characters before JSON parsing.
+     */
+    fun classifySseLine(line: String): SseLine {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("data:")) {
+            val payload = trimmed.substring(5).trim()
+            return when {
+                payload == "[DONE]" -> SseLine.Done
+                payload.isEmpty() || !payload.startsWith("{") -> SseLine.Ignore
+                else -> SseLine.Payload(payload)
+            }
+        }
+        if (trimmed.startsWith("{")) return SseLine.Payload(trimmed)
+        return SseLine.Ignore
+    }
 
     /** Parses one `data:` payload (or a whole non-streaming response object). */
     fun parseChunk(payload: String): ParsedChunk {

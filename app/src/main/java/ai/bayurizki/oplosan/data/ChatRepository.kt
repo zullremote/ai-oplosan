@@ -16,6 +16,8 @@ class ChatRepository(private val db: OplosanDatabase) {
 
     suspend fun latestSessionId(): String? = dao.latestSession()?.id
 
+    suspend fun getSession(sessionId: String): SessionEntity? = dao.getSession(sessionId)
+
     suspend fun getMessages(sessionId: String): List<MessageEntity> = dao.getMessages(sessionId)
 
     suspend fun sessionExists(sessionId: String): Boolean = dao.sessionExists(sessionId)
@@ -25,10 +27,19 @@ class ChatRepository(private val db: OplosanDatabase) {
         sessionId: String,
         title: String,
         userMessage: MessageEntity,
+        sessionType: String = SessionType.CHAT,
         now: Long = System.currentTimeMillis()
     ) {
         db.withTransaction {
-            dao.insertSession(SessionEntity(id = sessionId, title = title, createdAt = now, updatedAt = now))
+            dao.insertSession(
+                SessionEntity(
+                    id = sessionId,
+                    title = title,
+                    createdAt = now,
+                    updatedAt = now,
+                    sessionType = sessionType
+                )
+            )
             dao.insertMessage(userMessage.copy(sessionId = sessionId, createdAt = now))
         }
     }

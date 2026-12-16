@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,8 +81,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.MessageEntity
+import ai.bayurizki.oplosan.data.MessageRole
+import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
+import ai.bayurizki.oplosan.data.SessionType
 import ai.bayurizki.oplosan.media.ImageUtils
+import ai.bayurizki.oplosan.network.DiscussionOrchestrator
 import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.ChatViewModel
 import ai.bayurizki.oplosan.ui.SettingsViewModel
@@ -91,8 +96,10 @@ import ai.bayurizki.oplosan.ui.components.ChatInputBar
 import ai.bayurizki.oplosan.ui.components.DraftBubble
 import ai.bayurizki.oplosan.ui.components.MessageBubble
 import ai.bayurizki.oplosan.ui.components.OplosanTopBar
+import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
+import ai.bayurizki.oplosan.ui.theme.OplosanBlueDark
 import ai.bayurizki.oplosan.ui.theme.OplosanBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
 import ai.bayurizki.oplosan.ui.theme.OplosanBlueSoft
@@ -161,6 +168,9 @@ fun ChatScreen(
     val attachingCount by viewModel.attachingCount.collectAsStateWithLifecycle()
     val initialized by viewModel.initialized.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val health by settingsViewModel.health.collectAsStateWithLifecycle()
+    val excludedParticipantIds by viewModel.excludedParticipantIds.collectAsStateWithLifecycle()
+    val discussionRounds by viewModel.discussionRounds.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -213,6 +223,16 @@ fun ChatScreen(
             (current.finalMessageId == null || messages.none { it.id == current.finalMessageId })
     }
     val isGenerating = visibleDraft?.isGenerating == true
+    val readyDiscussionParticipants = remember(settings.providers, settings.arenaModel, health) {
+        DiscussionOrchestrator.readyParticipants(settings, health)
+    }
+    val currentSession = sessions.firstOrNull { it.id == currentSessionId }
+    val discussionSessionActive =
+        settings.routingMode == RoutingMode.DISKUSI &&
+            currentSession?.sessionType == SessionType.DISKUSI
+    val showDiscussionActions = discussionSessionActive &&
+        !isGenerating &&
+        messages.any { it.role == MessageRole.ASSISTANT && it.mode == RoutingMode.DISKUSI.name }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -235,6 +255,14 @@ fun ChatScreen(
                         scope.launch { drawerState.close() }
                     },
                     onSelectSession = { id ->
+                        val target = sessions.firstOrNull { it.id == id }
+                        if (target?.sessionType == SessionType.DISKUSI) {
+                            if (settings.routingMode != RoutingMode.DISKUSI) {
+                                settingsViewModel.setRoutingMode(RoutingMode.DISKUSI)
+                            }
+                        } else if (settings.routingMode == RoutingMode.DISKUSI) {
+                            settingsViewModel.setRoutingMode(RoutingMode.OPLOSAN)
+                        }
                         viewModel.selectSession(id)
                         scope.launch { drawerState.close() }
                     },
@@ -262,7 +290,12 @@ fun ChatScreen(
                     activePersonaId = settings.activePersonaId,
                     onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
                     onMenuClick = { scope.launch { drawerState.open() } },
-                    onOpenApiKeySettings = onOpenApiKeySettings
+                    onOpenApiKeySettings = onOpenApiKeySettings,
+                    discussionParticipants = readyDiscussionParticipants,
+                    excludedParticipantIds = excludedParticipantIds,
+                    discussionRounds = discussionRounds,
+                    onToggleParticipant = viewModel::toggleDiscussionParticipant,
+                    onDiscussionRoundsChange = viewModel::setDiscussionRounds
                 )
             },
             bottomBar = {
@@ -328,9 +361,12 @@ fun ChatScreen(
                             sessionId = currentSessionId,
                             messages = messages,
                             draft = visibleDraft,
+                            showDiscussionActions = showDiscussionActions,
                             onCopy = copyToClipboard,
                             onRetry = viewModel::retryLast,
-                            onDismiss = viewModel::dismissError
+                            onDismiss = viewModel::dismissError,
+                            onContinueRound = viewModel::continueDiscussionRound,
+                            onConclude = viewModel::makeDiscussionConclusion
                         )
                     }
                 }
@@ -400,13 +436,16 @@ private fun ChatMessageList(
     sessionId: String?,
     messages: List<MessageEntity>,
     draft: ChatDraft?,
+    showDiscussionActions: Boolean,
     onCopy: (String, String) -> Unit,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onContinueRound: () -> Unit,
+    onConclude: () -> Unit
 ) {
     val listState = rememberLazyListState()
     val draftVisible = draft != null
-    val itemCount = messages.size + if (draftVisible) 1 else 0
+    val itemCount = messages.size + if (draftVisible) 1 else 0 + if (showDiscussionActions) 1 else 0
     val lastMessage = messages.lastOrNull()
 
     LaunchedEffect(
@@ -443,6 +482,72 @@ private fun ChatMessageList(
                     onDismiss = onDismiss
                 )
             }
+        }
+        if (showDiscussionActions && draft == null) {
+            item(key = "discussion-actions") {
+                DiscussionQuickActions(
+                    onContinueRound = onContinueRound,
+                    onConclude = onConclude
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscussionQuickActions(
+    onContinueRound: () -> Unit,
+    onConclude: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Button(
+            onClick = onContinueRound,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = OplosanBlue, contentColor = OplosanWhite),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Lanjut 1 Ronde",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+        Button(
+            onClick = onConclude,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = OplosanAmber,
+                contentColor = androidx.compose.ui.graphics.Color(0xFF451A03)
+            ),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Description,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Buat Kesimpulan",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }

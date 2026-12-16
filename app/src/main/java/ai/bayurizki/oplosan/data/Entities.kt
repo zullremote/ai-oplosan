@@ -9,7 +9,9 @@ data class SessionEntity(
     @PrimaryKey val id: String,
     val title: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** CHAT (Oplosan/Arena Pro) or DISKUSI (group discussion). */
+    val sessionType: String = SessionType.CHAT
 )
 
 @Entity(
@@ -42,4 +44,5 @@ object MessageStatus {
     const val COMPLETED = "COMPLETED"
     const val STOPPED = "STOPPED"
     const val PARTIAL = "PARTIAL"
+    const val ERROR = "ERROR"
 }

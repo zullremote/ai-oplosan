@@ -63,6 +63,10 @@ class WaterfallRouter(
         val prepared = when (mode) {
             RoutingMode.OPLOSAN -> prepareOplosan(settings, now)
             RoutingMode.ARENA_PRO -> prepareArena(settings, now)
+            RoutingMode.DISKUSI -> Prepared(
+                emptyList(),
+                "Mode Diskusi AI dijalankan lewat antrean peserta, bukan Waterfall Router."
+            )
         }
         val candidates = prepared.candidates
         if (candidates.isEmpty()) {

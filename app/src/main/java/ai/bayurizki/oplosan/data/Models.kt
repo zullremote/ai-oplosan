@@ -3,7 +3,14 @@ package ai.bayurizki.oplosan.data
 /** Routing modes exposed in the top toolbar. */
 enum class RoutingMode {
     OPLOSAN,
-    ARENA_PRO
+    ARENA_PRO,
+    DISKUSI
+}
+
+/** Session kinds shown separately in the history drawer. */
+object SessionType {
+    const val CHAT = "CHAT"
+    const val DISKUSI = "DISKUSI"
 }
 
 /** Theme preference persisted in [SettingsStore]. */
@@ -26,6 +33,15 @@ enum class ProviderGroup {
  * @param builtIn built-in slots (Google Gemini, OpenRouter, OpenCode, Arena 1-3) cannot be deleted.
  * @param group FREE for the first three free slots, ARENA for the three Arena keys, CUSTOM otherwise.
  */
+/** One active participant in a group discussion, using a verified provider slot. */
+data class DiscussionParticipant(
+    val slot: ProviderSlot,
+    val model: String
+) {
+    /** Full badge label shown on every discussion reply: `<Label Provider> - <Model ID>`. */
+    val badgeLabel: String get() = "${slot.label} - $model"
+}
+
 data class ProviderSlot(
     val id: String,
     val label: String,

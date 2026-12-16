@@ -1,0 +1,250 @@
+package ai.bayurizki.oplosan.network
+
+import ai.bayurizki.oplosan.data.AppSettings
+import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.HealthKind
+import ai.bayurizki.oplosan.data.MessageRole
+import ai.bayurizki.oplosan.data.Persona
+import ai.bayurizki.oplosan.data.ProviderDefaults
+import ai.bayurizki.oplosan.data.ProviderSlot
+import ai.bayurizki.oplosan.data.RoutingMode
+import ai.bayurizki.oplosan.data.SlotHealth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DiscussionOrchestratorTest {
+
+    private fun slot(
+        id: String,
+        label: String,
+        apiKey: String = "key",
+        model: String = "model-$id",
+        enabled: Boolean = true,
+        builtIn: Boolean = false
+    ) = ProviderSlot(
+        id = id,
+        label = label,
+        baseUrl = "https://example.test/v1",
+        apiKey = apiKey,
+        model = model,
+        enabled = enabled,
+        builtIn = builtIn
+    )
+
+    private fun participant(id: String, label: String = "Provider $id", model: String = "m-$id") =
+        DiscussionParticipant(slot = slot(id, label), model = model)
+
+    @Test
+    fun `ready participants include only verified configured enabled slots in order`() {
+        val now = 1_000_000L
+        val arena = ProviderSlot(
+            id = ProviderDefaults.ARENA_1_ID,
+            label = "Arena Key 1",
+            baseUrl = ProviderDefaults.ARENA_BASE_URL,
+            apiKey = "arena-key",
+            model = ProviderDefaults.ARENA_MODEL,
+            enabled = true,
+            builtIn = true,
+            group = ai.bayurizki.oplosan.data.ProviderGroup.ARENA
+        )
+        val settings = AppSettings(
+            providers = listOf(
+                slot("gemini", "Google Gemini", apiKey = "g-key", model = "gemini-3.8-flash"),
+                slot("blank", "Tanpa Key", apiKey = ""),
+                slot("disabled", "Nonaktif", enabled = false),
+                slot("unverified", "Belum Uji"),
+                slot("cooldown_future", "Cooldown"),
+                slot("cooldown_past", "Pulih"),
+                arena
+            ),
+            routingMode = RoutingMode.DISKUSI,
+            arenaModel = "claude-sonnet-5-5"
+        )
+        val health = mapOf(
+            "unverified" to SlotHealth(HealthKind.UNVERIFIED),
+            "cooldown_future" to SlotHealth(HealthKind.COOLDOWN_429, untilMillis = now + 10_000L),
+            "cooldown_past" to SlotHealth(HealthKind.COOLDOWN_429, untilMillis = now - 1_000L)
+        )
+
+        val ready = DiscussionOrchestrator.readyParticipants(settings, health, now)
+
+        assertEquals(listOf("gemini", "cooldown_past", ProviderDefaults.ARENA_1_ID), ready.map { it.slot.id })
+        assertEquals("gemini-3.8-flash", ready[0].model)
+        assertEquals("claude-sonnet-5-5", ready.last().model)
+        assertEquals("Arena Key 1 - claude-sonnet-5-5", ready.last().badgeLabel)
+    }
+
+    @Test
+    fun `turn queue orders speakers sequentially for each selected round`() {
+        val speakers = listOf(
+            participant("a"),
+            participant("b"),
+            participant("c")
+        )
+        val turns = DiscussionOrchestrator.buildQueue(speakers, rounds = 2)
+
+        assertEquals(6, turns.size)
+        assertEquals(
+            listOf("a", "b", "c", "a", "b", "c"),
+            turns.map { it.participant.slot.id }
+        )
+        assertEquals(listOf(1, 1, 1, 2, 2, 2), turns.map { it.round })
+        assertTrue(DiscussionOrchestrator.buildQueue(emptyList(), 2).isEmpty())
+        assertTrue(DiscussionOrchestrator.buildQueue(speakers, 0).isEmpty())
+    }
+
+    @Test
+    fun `payload combines moderator prompt persona and labeled history`() {
+        val persona = Persona(
+            id = "custom_1",
+            name = "Analis Kritis",
+            description = "Kritis",
+            systemPrompt = "Selalu sebutkan asumsi penting."
+        )
+        val current = participant("c", "OpenCode Free", "deepseek-v4.1-flash-free")
+        val history = listOf(
+            DiscussionHistoryEntry(MessageRole.USER, "Apakah SQLite cocok untuk aplikasi ini?"),
+            DiscussionHistoryEntry(
+                role = MessageRole.ASSISTANT,
+                content = "Cocok untuk data lokal.",
+                providerLabel = "Google Gemini",
+                model = "gemini-3.8-flash"
+            ),
+            DiscussionHistoryEntry(
+                role = MessageRole.ASSISTANT,
+                content = "Tapi perlu perhatikan migrasi.",
+                providerLabel = "Arena Key 1",
+                model = "claude-sonnet-5-5"
+            )
+        )
+
+        val messages = DiscussionOrchestrator.buildMessages(
+            history = history,
+            current = current,
+            persona = persona,
+            instruction = DiscussionOrchestrator.CONCLUSION_INSTRUCTION
+        )
+
+        assertEquals(2, messages.size)
+        assertEquals("system", messages[0].role)
+        assertTrue(messages[0].content.contains(DiscussionOrchestrator.MODERATOR_SYSTEM_PROMPT))
+        assertTrue(messages[0].content.contains("Analis Kritis"))
+        assertTrue(messages[0].content.contains("Selalu sebutkan asumsi penting."))
+        assertEquals("user", messages[1].role)
+        val prompt = messages[1].content
+        assertTrue(prompt.contains("Pengguna: Apakah SQLite cocok untuk aplikasi ini?"))
+        assertTrue(prompt.contains("[Google Gemini - gemini-3.8-flash]: Cocok untuk data lokal."))
+        assertTrue(prompt.contains("[Arena Key 1 - claude-sonnet-5-5]: Tapi perlu perhatikan migrasi."))
+        assertTrue(prompt.contains("OpenCode Free - deepseek-v4.1-flash-free"))
+        assertTrue(prompt.contains(DiscussionOrchestrator.CONCLUSION_INSTRUCTION))
+    }
+
+    @Test
+    fun `payload without persona keeps moderator prompt only`() {
+        val defaultPersona = Persona("default", "Default (Netral)", "", "", builtIn = true)
+        val messages = DiscussionOrchestrator.buildMessages(
+            history = emptyList(),
+            current = participant("a"),
+            persona = defaultPersona
+        )
+        assertEquals(DiscussionOrchestrator.MODERATOR_SYSTEM_PROMPT, messages[0].content)
+        assertFalse(messages[0].content.contains("Karakter aktif"))
+    }
+
+    @Test
+    fun `queue execution continues to next participant after an error`() = runBlocking {
+        val turns = DiscussionOrchestrator.buildQueue(listOf(participant("a"), participant("b"), participant("c")), 1)
+        val started = ArrayList<String>()
+        val outcomes = ArrayList<Pair<String, String>>()
+
+        DiscussionOrchestrator.runQueue(
+            turns = turns,
+            delayMillis = 0,
+            onTurnStart = { turn -> started += turn.participant.slot.id },
+            onTurnResult = { turn, outcome ->
+                val summary = when (outcome) {
+                    is DiscussionTurnOutcome.Completed -> "ok:${outcome.content}"
+                    is DiscussionTurnOutcome.Failed -> "fail:${outcome.message}"
+                }
+                outcomes += turn.participant.slot.id to summary
+            },
+            performTurn = { turn ->
+                when (turn.participant.slot.id) {
+                    "b" -> DiscussionTurnOutcome.Failed("Batas permintaan tercapai (HTTP 429)", 429)
+                    else -> DiscussionTurnOutcome.Completed("jawaban ${turn.participant.slot.id}")
+                }
+            }
+        )
+
+        assertEquals(listOf("a", "b", "c"), started)
+        assertEquals(
+            listOf(
+                "a" to "ok:jawaban a",
+                "b" to "fail:Batas permintaan tercapai (HTTP 429)",
+                "c" to "ok:jawaban c"
+            ),
+            outcomes
+        )
+    }
+
+    @Test
+    fun `queue waits between speakers and converts thrown errors to failed outcomes`() = runBlocking {
+        val turns = DiscussionOrchestrator.buildQueue(listOf(participant("a"), participant("b")), 1)
+        var calls = 0
+        val startedAt = System.currentTimeMillis()
+        val outcomes = ArrayList<DiscussionTurnOutcome>()
+
+        DiscussionOrchestrator.runQueue(
+            turns = turns,
+            delayMillis = 25,
+            onTurnResult = { _, outcome -> outcomes += outcome },
+            performTurn = {
+                calls++
+                if (calls == 2) error("jaringan putus") else DiscussionTurnOutcome.Completed("ok")
+            }
+        )
+
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertEquals(2, calls)
+        assertTrue("delay between speakers should be applied", elapsed >= 15)
+        assertTrue(outcomes[0] is DiscussionTurnOutcome.Completed)
+        assertTrue(outcomes[1] is DiscussionTurnOutcome.Failed)
+        assertEquals("jaringan putus", (outcomes[1] as DiscussionTurnOutcome.Failed).message)
+    }
+
+    @Test
+    fun `cancellation stops remaining queue immediately`() = runBlocking {
+        val turns = DiscussionOrchestrator.buildQueue(listOf(participant("a"), participant("b"), participant("c")), 1)
+        var performed = 0
+        val firstDone = CompletableDeferred<Unit>()
+        val startedAll = CompletableDeferred<Unit>()
+
+        val job = launch {
+            DiscussionOrchestrator.runQueue(
+                turns = turns,
+                delayMillis = 10_000,
+                onTurnResult = { _, _ ->
+                    if (!firstDone.isCompleted) firstDone.complete(Unit)
+                },
+                performTurn = {
+                    performed++
+                    startedAll.complete(Unit)
+                    DiscussionTurnOutcome.Completed("ok")
+                }
+            )
+        }
+
+        startedAll.await()
+        firstDone.await()
+        job.cancelAndJoin()
+
+        assertEquals(1, performed)
+    }
+}

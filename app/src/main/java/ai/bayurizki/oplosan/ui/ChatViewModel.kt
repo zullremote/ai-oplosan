@@ -6,16 +6,27 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ai.bayurizki.oplosan.OplosanApp
 import ai.bayurizki.oplosan.data.ChatRepository
+import ai.bayurizki.oplosan.data.DiscussionParticipant
 import ai.bayurizki.oplosan.data.MessageEntity
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.MessageStatus
 import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.ResponseMeta
+import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
+import ai.bayurizki.oplosan.data.SessionType
+import ai.bayurizki.oplosan.data.SlotHealth
 import ai.bayurizki.oplosan.media.ImageUtils
 import ai.bayurizki.oplosan.network.ApiMessage
+import ai.bayurizki.oplosan.network.ApiStreamEvent
+import ai.bayurizki.oplosan.network.DiscussionHistoryEntry
+import ai.bayurizki.oplosan.network.DiscussionOrchestrator
+import ai.bayurizki.oplosan.network.DiscussionTurn
+import ai.bayurizki.oplosan.network.DiscussionTurnOutcome
 import ai.bayurizki.oplosan.network.PersonaPrompting
+import ai.bayurizki.oplosan.network.ProviderFailure
 import ai.bayurizki.oplosan.network.RouteEvent
+import ai.bayurizki.oplosan.network.WaterfallRouter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +63,13 @@ data class ChatDraft(
     val lastFailure: String? = null,
     val errorMessage: String? = null,
     /** Set once the reply has been persisted, so the draft hides when Room emits the row. */
-    val finalMessageId: String? = null
+    val finalMessageId: String? = null,
+    /** True while a Diskusi AI participant is preparing or streaming its turn. */
+    val discussion: Boolean = false,
+    val round: Int = 1,
+    val totalRounds: Int = 1,
+    val turnIndex: Int = 1,
+    val totalTurns: Int = 1
 ) {
     val isGenerating: Boolean get() = phase == DraftPhase.ROUTING || phase == DraftPhase.STREAMING
 }
@@ -93,6 +110,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    /** Participant slots temporarily unchecked for the current Diskusi AI session. */
+    private val _excludedParticipantIds = MutableStateFlow<Set<String>>(emptySet())
+    val excludedParticipantIds: StateFlow<Set<String>> = _excludedParticipantIds.asStateFlow()
+
+    /** Automatic discussion rounds per prompt (1, 2, or 3), default 1. */
+    private val _discussionRounds = MutableStateFlow(DiscussionOrchestrator.DEFAULT_ROUNDS)
+    val discussionRounds: StateFlow<Int> = _discussionRounds.asStateFlow()
+
     private var streamJob: Job? = null
 
     init {
@@ -115,6 +140,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setInput(value: String) {
         _input.value = value
+    }
+
+    fun toggleDiscussionParticipant(id: String) {
+        _excludedParticipantIds.update { current ->
+            if (id in current) current - id else current + id
+        }
+    }
+
+    fun setDiscussionRounds(rounds: Int) {
+        if (rounds in DiscussionOrchestrator.ROUND_OPTIONS) {
+            _discussionRounds.value = rounds
+        }
     }
 
     fun attachImage(uri: Uri, cleanupFile: File? = null) {
@@ -167,10 +204,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _input.value = ""
         _pendingAttachments.value = emptyList()
 
+        val mode = container.settingsStore.settings.value.routingMode
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val currentId = _currentSessionId.value
-            if (currentId == null) {
+            val currentSession = currentId?.let { repository.getSession(it) }
+            val desiredType = if (mode == RoutingMode.DISKUSI) SessionType.DISKUSI else SessionType.CHAT
+            val targetSessionId: String
+            if (currentSession == null || currentSession.sessionType != desiredType) {
+                // Switching between regular chat and Diskusi AI starts a fresh session of that type
+                // so history lists stay neatly separated.
                 val newId = UUID.randomUUID().toString()
                 val userMessage = MessageEntity(
                     id = UUID.randomUUID().toString(),
@@ -184,10 +227,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sessionId = newId,
                     title = ChatRepository.buildTitle(text, attachments.isNotEmpty()),
                     userMessage = userMessage,
+                    sessionType = desiredType,
                     now = now
                 )
                 _currentSessionId.value = newId
-                launchGeneration(newId)
+                targetSessionId = newId
             } else {
                 val userMessage = MessageEntity(
                     id = UUID.randomUUID().toString(),
@@ -198,7 +242,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     createdAt = now
                 )
                 repository.addMessage(userMessage, now)
-                launchGeneration(currentId)
+                targetSessionId = currentId
+            }
+            if (mode == RoutingMode.DISKUSI) {
+                launchDiscussion(targetSessionId, rounds = _discussionRounds.value)
+            } else {
+                launchGeneration(targetSessionId)
             }
         }
     }
@@ -208,7 +257,43 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _currentSessionId.value ?: return
         val current = _draft.value
         if (current != null && current.sessionId == sessionId && current.isGenerating) return
-        launchGeneration(sessionId)
+        val mode = container.settingsStore.settings.value.routingMode
+        val sessionType = sessions.value.firstOrNull { it.id == sessionId }?.sessionType
+        if (mode == RoutingMode.DISKUSI || sessionType == SessionType.DISKUSI) {
+            launchDiscussion(sessionId, rounds = _discussionRounds.value)
+        } else {
+            launchGeneration(sessionId)
+        }
+    }
+
+    /** Runs one more full round of the current discussion without needing a new user prompt. */
+    fun continueDiscussionRound() {
+        val sessionId = _currentSessionId.value ?: return
+        val current = _draft.value
+        if (current != null && current.sessionId == sessionId && current.isGenerating) return
+        launchDiscussion(
+            sessionId = sessionId,
+            rounds = 1,
+            instruction = DiscussionOrchestrator.FOLLOW_UP_INSTRUCTION
+        )
+    }
+
+    /** Asks the first active discussion participant to summarize the main points. */
+    fun makeDiscussionConclusion() {
+        val sessionId = _currentSessionId.value ?: return
+        val current = _draft.value
+        if (current != null && current.sessionId == sessionId && current.isGenerating) return
+        val first = activeDiscussionParticipants().firstOrNull()
+        if (first == null) {
+            emitEvent("Belum ada peserta Diskusi AI yang siap.")
+            return
+        }
+        launchDiscussion(
+            sessionId = sessionId,
+            rounds = 1,
+            instruction = DiscussionOrchestrator.CONCLUSION_INSTRUCTION,
+            participantsOverride = listOf(first)
+        )
     }
 
     fun dismissError() {
@@ -229,6 +314,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _input.value = ""
         _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
         _pendingAttachments.value = emptyList()
+        _excludedParticipantIds.value = emptySet()
+        _discussionRounds.value = DiscussionOrchestrator.DEFAULT_ROUNDS
     }
 
     fun selectSession(sessionId: String) {
@@ -249,6 +336,244 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _currentSessionId.value = repository.latestSessionId()
             }
             emitEvent("Percakapan dihapus.")
+        }
+    }
+
+    private fun activeDiscussionParticipants(): List<DiscussionParticipant> {
+        val settings = container.settingsStore.settings.value
+        val health = container.healthStore.health.value
+        val excluded = _excludedParticipantIds.value
+        return DiscussionOrchestrator.readyParticipants(settings, health)
+            .filterNot { it.slot.id in excluded }
+    }
+
+    private fun participantMeta(participant: DiscussionParticipant): ResponseMeta = ResponseMeta(
+        providerId = participant.slot.id,
+        providerLabel = participant.slot.label,
+        model = participant.model,
+        mode = RoutingMode.DISKUSI,
+        fallback = false
+    )
+
+    private fun launchDiscussion(
+        sessionId: String,
+        rounds: Int,
+        instruction: String? = null,
+        participantsOverride: List<DiscussionParticipant>? = null
+    ) {
+        val previous = sessionJobOrNull()
+        previous?.cancel()
+
+        val participants = participantsOverride ?: activeDiscussionParticipants()
+        if (participants.isEmpty()) {
+            emitEvent("Belum ada peserta Diskusi AI yang siap. Uji koneksi provider di Pengaturan.")
+            _draft.value = ChatDraft(
+                streamId = UUID.randomUUID().toString(),
+                sessionId = sessionId,
+                phase = DraftPhase.ERROR,
+                errorMessage = "Belum ada peserta Diskusi AI yang aktif. Pastikan slot provider berstatus Siap dan minimal satu peserta dicentang.",
+                attemptLabel = "Diskusi AI",
+                discussion = true
+            )
+            return
+        }
+
+        val turns = DiscussionOrchestrator.buildQueue(participants, rounds)
+        if (turns.isEmpty()) return
+        val totalTurns = turns.size
+        val totalRounds = turns.maxOf { it.round }
+
+        val job = viewModelScope.launch {
+            previous?.cancelAndJoin()
+
+            val settingsSnapshot = container.settingsStore.settings.value
+            val persona = settingsSnapshot.activePersona()
+            var turnCounter = 0
+            var activeStreamId = ""
+
+            try {
+                DiscussionOrchestrator.runQueue(
+                    turns = turns,
+                    onTurnStart = { turn ->
+                        turnCounter += 1
+                        activeStreamId = UUID.randomUUID().toString()
+                        _draft.value = ChatDraft(
+                            streamId = activeStreamId,
+                            sessionId = sessionId,
+                            phase = DraftPhase.ROUTING,
+                            meta = participantMeta(turn.participant),
+                            attemptLabel = turn.participant.slot.label,
+                            discussion = true,
+                            round = turn.round,
+                            totalRounds = totalRounds,
+                            turnIndex = turnCounter,
+                            totalTurns = totalTurns
+                        )
+                    },
+                    performTurn = { turn ->
+                        runDiscussionTurn(
+                            sessionId = sessionId,
+                            streamId = activeStreamId,
+                            turn = turn,
+                            persona = persona,
+                            instruction = instruction
+                        )
+                    },
+                    onTurnResult = { turn, outcome ->
+                        val meta = participantMeta(turn.participant)
+                        when (outcome) {
+                            is DiscussionTurnOutcome.Completed -> repository.addAssistantMessage(
+                                sessionId = sessionId,
+                                content = outcome.content,
+                                meta = meta,
+                                status = if (outcome.partial) MessageStatus.PARTIAL else MessageStatus.COMPLETED
+                            )
+                            is DiscussionTurnOutcome.Failed -> repository.addAssistantMessage(
+                                sessionId = sessionId,
+                                content = outcome.message,
+                                meta = meta,
+                                status = MessageStatus.ERROR
+                            )
+                        }
+                    }
+                )
+                _draft.update { current ->
+                    if (current?.sessionId == sessionId && current.discussion) null else current
+                }
+            } catch (ce: CancellationException) {
+                _draft.update { current ->
+                    if (current?.sessionId == sessionId && current.discussion) null else current
+                }
+                throw ce
+            } catch (t: Throwable) {
+                _draft.update { current ->
+                    if (current?.sessionId != sessionId || !current.discussion) current
+                    else current.copy(
+                        phase = DraftPhase.ERROR,
+                        errorMessage = t.message ?: "Terjadi kesalahan tak terduga."
+                    )
+                }
+            }
+        }
+        streamJob = job
+    }
+
+    private fun sessionJobOrNull(): Job? = streamJob
+
+    private suspend fun runDiscussionTurn(
+        sessionId: String,
+        streamId: String,
+        turn: DiscussionTurn,
+        persona: Persona,
+        instruction: String?
+    ): DiscussionTurnOutcome {
+        val participant = turn.participant
+        val slot = participant.slot
+        val meta = participantMeta(participant)
+        val history = repository.getMessages(sessionId)
+        val entries = history.mapNotNull { message ->
+            when (message.role) {
+                MessageRole.USER -> {
+                    val content = message.content.trim().ifBlank {
+                        if (ChatRepository.hasAttachments(message.attachments)) "Analisis gambar terlampir." else ""
+                    }
+                    if (content.isEmpty()) null else DiscussionHistoryEntry(MessageRole.USER, content)
+                }
+                MessageRole.ASSISTANT -> {
+                    if (message.status == MessageStatus.ERROR || message.content.isBlank()) {
+                        null
+                    } else {
+                        DiscussionHistoryEntry(
+                            role = MessageRole.ASSISTANT,
+                            content = message.content,
+                            providerLabel = message.providerLabel,
+                            model = message.model
+                        )
+                    }
+                }
+                else -> null
+            }
+        }
+        val request = DiscussionOrchestrator.buildMessages(
+            history = entries,
+            current = participant,
+            persona = persona,
+            instruction = instruction
+        )
+
+        val accumulated = StringBuilder()
+        var failure: ProviderFailure? = null
+        try {
+            container.apiClient.stream(slot, participant.model, request).collect { event ->
+                when (event) {
+                    is ApiStreamEvent.Delta -> {
+                        if (accumulated.isEmpty()) container.healthStore.markReady(slot.id)
+                        accumulated.append(event.text)
+                        val snapshot = accumulated.toString()
+                        _draft.update { current ->
+                            if (current?.streamId != streamId) current
+                            else current.copy(
+                                phase = DraftPhase.STREAMING,
+                                text = snapshot,
+                                meta = meta,
+                                attemptLabel = slot.label,
+                                errorMessage = null
+                            )
+                        }
+                    }
+                    is ApiStreamEvent.Completed -> Unit
+                    is ApiStreamEvent.Error -> failure = event.failure
+                }
+            }
+        } catch (ce: CancellationException) {
+            val partial = accumulated.toString()
+            if (partial.isNotBlank()) {
+                withContext(NonCancellable) {
+                    repository.addAssistantMessage(
+                        sessionId = sessionId,
+                        content = partial,
+                        meta = meta,
+                        status = MessageStatus.STOPPED
+                    )
+                }
+            }
+            throw ce
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            failure = ProviderFailure(
+                message = t.message?.take(200).orEmpty().ifBlank { "Terjadi kesalahan tak terduga." },
+                retryable = true
+            )
+        }
+
+        val error = failure
+        val text = accumulated.toString()
+        if (error != null) {
+            applyDiscussionHealthFailure(slot, error)
+            if (text.isNotBlank()) {
+                return DiscussionTurnOutcome.Completed(text, partial = true)
+            }
+            return DiscussionTurnOutcome.Failed(error.message, error.httpCode)
+        }
+        if (text.isBlank()) {
+            return DiscussionTurnOutcome.Failed("Provider mengembalikan respons kosong.")
+        }
+        container.healthStore.markReady(slot.id)
+        return DiscussionTurnOutcome.Completed(text)
+    }
+
+    private fun applyDiscussionHealthFailure(
+        slot: ai.bayurizki.oplosan.data.ProviderSlot,
+        failure: ProviderFailure
+    ) {
+        when (failure.httpCode) {
+            429 -> container.healthStore.markCooldown(
+                id = slot.id,
+                retryAfterSeconds = failure.retryAfterSeconds ?: WaterfallRouter.DEFAULT_COOLDOWN_SECONDS,
+                message = failure.message
+            )
+            401, 402, 403 -> container.healthStore.markQuotaExhausted(slot.id, failure.message)
+            else -> Unit
         }
     }
 

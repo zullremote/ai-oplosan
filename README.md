@@ -4,7 +4,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 - **Nama aplikasi:** AI Oplosan
 - **Package name:** `ai.bayurizki.oplosan`
-- **Versi:** `1.2.0` (`versionCode = 4`)
+- **Versi:** `1.3.0` (`versionCode = 5`)
 - **SDK:** `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`
 - **Repositori:** `https://github.com/zullremote/ai-oplosan`
 - **Rilis terbaru:** `https://github.com/zullremote/ai-oplosan/releases/latest`
@@ -41,6 +41,14 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 | --- |
 | ![Nungguin](docs/screenshots/13-nungguin.png) |
 
+| Diskusi AI - Multi-Provider | Diskusi AI - Kesimpulan |
+| --- | --- |
+| ![Diskusi AI](docs/screenshots/14-diskusi-ai.png) | ![Kesimpulan](docs/screenshots/15-diskusi-ai-kesimpulan.png) |
+
+| Riwayat Diskusi AI di Drawer |
+| --- |
+| ![Riwayat Diskusi](docs/screenshots/16-diskusi-ai-riwayat.png) |
+
 ## Fitur
 
 ### Branding dan UI
@@ -49,6 +57,24 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 - Palet merah, putih, kuning amber, dan biru: aksi utama merah, aksen biru, badge peringatan/fallback kuning amber, latar terang `#F8FAFC` dengan kartu putih dan border halus.
 - Edge-to-edge dengan penanganan `WindowInsets` (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) untuk Android 16+.
 - Seluruh tombol dan indikator memakai ikon vektor Material. Tidak ada karakter emoji di kode UI, label, notifikasi, maupun string aplikasi.
+
+### Diskusi AI - Grup Diskusi Multi-Provider (v1.3.0)
+
+- Pemilih mode di toolbar atas kini memiliki tiga mode sejajar: **Oplosan**, **Arena Pro**, dan **Diskusi AI** (ikon vektor `Groups`).
+- Saat mode **Diskusi AI** aktif, bilah **Peserta Diskusi** tampil di bawah TopBar dan otomatis memuat seluruh slot provider berstatus **Siap** (sudah terverifikasi dan memiliki API Key tersimpan) dalam urutan prioritas. Slot Arena yang ikut berdiskusi memakai model Arena yang sedang dipilih.
+- Peserta dapat dicentang/dinonaktifkan sementara untuk sesi diskusi tersebut. Pemilih putaran menyediakan **1 Ronde**, **2 Ronde**, atau **3 Ronde** (default **1 Ronde**).
+- Setiap prompt menjalankan antrean giliran berurutan untuk semua peserta aktif sesuai jumlah ronde, dengan jeda 1,5 detik antar-peserta. Indikator status pengetikan dinamis memakai gaya bahasa aplikasi: **"Nungguin si {Label Provider} berpendapat..."** beserta info ronde dan nomor giliran.
+- Payload setiap peserta memakai system prompt moderator diskusi (menanggapi secara ringkas, kritis, objektif, tidak mengulang poin) yang digabung dengan karakter/persona aktif. Riwayat balasan peserta diformat sebagai `[<Label Provider> - <Model ID>]: <isi pesan>`.
+- Setiap gelembung balasan Diskusi AI menampilkan lencana peserta `<Label Provider> - <Model ID>`, termasuk slot Arena.
+- Error pada satu giliran (`429`, timeout, gangguan jaringan) ditampilkan sebagai kartu error ringkas pada giliran tersebut dan tidak membatalkan giliran peserta berikutnya. Tombol **Stop Generate** langsung menghentikan seluruh sisa antrean ronde dan menyimpan jawaban parsial dengan badge **Dihentikan**.
+- Di bawah balasan terakhir tersedia dua tombol aksi cepat: **Lanjut 1 Ronde** (menjalankan satu putaran lanjutan tanpa mengetik prompt baru) dan **Buat Kesimpulan** (meminta peserta aktif pertama merangkum poin-poin utama diskusi).
+- Sesi Diskusi AI disimpan di Room dengan penanda tipe sesi `DISKUSI`, dikelompokkan terpisah di drawer riwayat bersama badge **DISKUSI** (sesi chat biasa tetap bertanda `CHAT`). Migrasi database Room 1 -> 2 menambahkan kolom `sessionType` dengan default `CHAT` sehingga riwayat lama aman.
+
+### Dekoding UTF-8 Streaming SSE (v1.3.0)
+
+- `ChatApiClient` membaca stream SSE menggunakan Okio `BufferedSource.readUtf8Line()`, sehingga karakter multi-byte UTF-8 (termasuk emoji 4-byte dari balasan API) yang terpotong antar-chunk jaringan dirakit utuh sebelum didekode. Respons non-streaming juga didekode eksplisit sebagai UTF-8.
+- `OpenAiParser.classifySseLine()` memisahkan baris SSE yang sudah didekode UTF-8 sebelum parsing JSON, tanpa mengubah isi Unicode.
+- Tipografi gelembung pesan di `MessageBubble.kt`, `MarkdownText.kt`, dan `Type.kt` mempertahankan fallback font sistem Android (`FontFamily.Default`); parser inline Markdown juga menambahkan per code point agar pasangan surrogate emoji tidak terbelah dan emoji dari respons model tampil utuh.
 
 ### Latar Belakang Chat Kustom (v1.2.0)
 
@@ -104,7 +130,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 ### In-App Updater - GitHub Releases API (v1.1.0)
 
-- Bagian **Pembaruan Aplikasi** di tab Tentang menampilkan versi terpasang (`v1.1.1`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
+- Bagian **Pembaruan Aplikasi** di tab Tentang menampilkan versi terpasang (`v1.3.0`), kolom **URL Endpoint Update** yang bisa diedit, dan tombol **Cek Pembaruan**.
 - Endpoint default: `https://api.github.com/repos/zullremote/ai-oplosan/releases/latest`.
 - Parser `UpdateParser` membaca `tag_name` (menghapus awalan `v`), membandingkan SemVer `major.minor.patch` terhadap `BuildConfig.VERSION_NAME`, menampilkan `body` sebagai changelog Markdown, dan menyaring `assets` untuk mengambil `browser_download_url` dari aset yang berakhiran `-release.apk`.
 - Jika versi lebih baru tersedia, dialog pembaruan menampilkan changelog, nama/ukuran aset, dan tombol **Unduh & Pasang**. Tombol **Nanti** menutup dialog; **Batalkan** tersedia saat unduhan berjalan.
@@ -154,7 +180,7 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── Models.kt                 # ProviderSlot, AppSettings, ThemeMode, Persona, UpdateDefaults
 │   ├── SettingsStore.kt          # EncryptedSharedPreferences + JSON provider/persona/pengaturan
 │   ├── HealthStore.kt            # Status kesehatan slot (cooldown/kuota) + persistensi
-│   ├── Entities.kt               # SessionEntity, MessageEntity
+│   ├── Entities.kt               # SessionEntity (sessionType CHAT/DISKUSI), MessageEntity
 │   ├── ChatDao.kt                # Query Room
 │   ├── OplosanDatabase.kt        # Database Room
 │   └── ChatRepository.kt         # Operasi sesi/pesan + pembersihan lampiran
@@ -162,6 +188,7 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── OpenAiParser.kt           # Parser SSE/JSON, klasifikasi HTTP error, Retry-After
 │   ├── ChatApiClient.kt          # Klien streaming OkHttp (SSE) + request JSON
 │   ├── PersonaPrompting.kt       # Penyisipan pesan system persona di indeks 0
+│   ├── DiscussionOrchestrator.kt # Antrean giliran, payload, dan riwayat Diskusi AI
 │   ├── ConnectionTester.kt       # Uji koneksi/API key via /models + fallback chat minimal
 │   └── WaterfallRouter.kt        # Logika Oplosan, Arena Pro, health failover
 ├── media/ImageUtils.kt           # Decode/EXIF/resize/compress JPEG + Base64 data URL + impor wallpaper
@@ -187,6 +214,13 @@ Alur streaming:
 4. `ChatApiClient` mengirim request streaming dan memancarkan event `Delta`/`Completed`/`Error`.
 5. Sebelum token pertama, kegagalan yang memenuhi kebijakan failover akan memperbarui `HealthStore` dan router lanjut ke kandidat berikutnya.
 6. Setelah selesai, balasan disimpan ke Room bersama metadata provider/model/mode.
+
+Alur Diskusi AI:
+
+1. Pengguna mengirim topik di mode **Diskusi AI**; sesi baru disimpan dengan `sessionType = DISKUSI`, lalu `DiscussionOrchestrator.readyParticipants()` mengambil slot berstatus Siap yang dicentang pengguna.
+2. `DiscussionOrchestrator.buildQueue()` menyusun giliran berurutan sesuai jumlah ronde. Setiap giliran membangun payload lewat `buildMessages()` (system prompt moderator + persona aktif + transkrip `[Label Provider - Model ID]: isi`).
+3. `ChatApiClient.stream()` dipanggil langsung ke slot peserta yang sedang mendapat giliran; `ChatViewModel` memperbarui draft status/streaming, menyimpan balasan atau kartu error per giliran, dan melanjutkan antrean dengan jeda 1,5 detik.
+4. Tombol **Lanjut 1 Ronde** menjalankan antrean satu ronde lagi tanpa pesan pengguna baru; **Buat Kesimpulan** menjalankan satu giliran untuk peserta aktif pertama dengan instruksi ringkasan. Stop Generate membatalkan job antrean dan seluruh sisa giliran.
 
 Alur updater:
 
@@ -216,10 +250,10 @@ Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi int
 ./build.sh clean
 ```
 
-Hasil build v1.2.0:
+Hasil build v1.3.0:
 
-- `dist/AI-Oplosan-1.2.0-debug.apk`
-- `dist/AI-Oplosan-1.2.0-release.apk`
+- `dist/AI-Oplosan-1.3.0-debug.apk`
+- `dist/AI-Oplosan-1.3.0-release.apk`
 - Output Gradle asli: `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`
 
 ### Signing rilis permanen
@@ -258,13 +292,15 @@ ANDROID_SDK_ROOT=/path/ke/android-sdk ./build.sh
 ./gradlew --no-daemon testDebugUnitTest
 ```
 
-Cakupan saat ini (47 test, semuanya lulus):
+Cakupan saat ini (58 test, semuanya lulus):
 
 - `OpenAiParserTest` (11 test): parsing delta SSE, content array, non-streaming JSON, envelope error, kebijakan status failover, `Retry-After`, endpoint, dan request JSON teks + gambar.
 - `SettingsStoreTest` (14 test): enam slot bawaan, round-trip JSON provider, model Arena, judul sesi, lampiran, default tema/endpoint/persona, round-trip persona kustom, fallback persona aktif, parser persona, default lima preset latar belakang chat, dan aturan badge Arena vs provider lain.
 - `PersonaPromptingTest` (4 test): Default tidak menambah pesan system, persona non-default disisipkan di indeks 0, prompt kosong dilewati aman, dan serialisasi `system` sebagai string biasa pada request JSON.
 - `UpdateParserTest` (8 test): parsing `tag_name`, changelog, filter aset `-release.apk`, pemilihan aset sesuai versi tag, rilis tanpa aset, error JSON/tag, SemVer dengan awalan `v` dan suffix, perbandingan versi, serta endpoint default repositori.
 - `ConnectionTesterTest` (10 test, MockWebServer): `/models` 200 + header Bearer, 401, 429 dengan `Retry-After`, 500 tanpa fallback, fallback 404 ke chat non-streaming, kegagalan fallback, respons HTML 200 ditolak, kegagalan jaringan, key bawaan kosong, dan pembentukan URL `/models`.
+- `DiscussionOrchestratorTest` (7 test): pemilihan peserta Siap (key, status, urutan, model Arena), urutan antrean multi-ronde, komposisi payload moderator + persona + format `[Label - Model]: isi`, mode Default tanpa persona, kelanjutan antrean setelah peserta error, jeda antar-peserta, dan pembatalan yang menghentikan sisa antrean.
+- `StreamingUtf8Test` (4 test, MockWebServer + Okio): SSE streaming dengan emoji 4-byte yang terbelah di batas chunk HTTP, respons JSON non-streaming UTF-8, `readUtf8Line()` saat byte diumpankan satu per satu, dan klasifikasi baris SSE (`[DONE]`, komentar, NDJSON).
 
 ### Lint
 
@@ -293,7 +329,12 @@ Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario
 - Upgrade in-place v1.1.1 -> v1.2.0 berhasil dan mempertahankan API Key serta riwayat percakapan pengguna di perangkat.
 - Karakter: menambah karakter kustom "Guru Sabar", mengedit, memilih lewat dropdown toolbar, menghapus karakter aktif (otomatis kembali ke Default), serta memverifikasi request mock: `system` di indeks 0 untuk karakter kustom dan "Teknisi & Kode", dan tidak ada `system` untuk Default (Netral).
 - Updater dengan mock GitHub Releases API lokal: respons versi sama (`v1.1.0` -> "sudah versi terbaru"), error HTTP 503, rilis `v1.2.0` dengan changelog dan aset `AI-Oplosan-1.2.0-release.apk`, unduhan progresif (terlihat 40% dan 85%), validasi APK, pengalihan ke layar izin "Install unknown apps" saat izin belum ada, lalu pembukaan otomatis Package Installer setelah izin diberikan. Tombol **Pasang Sekarang** juga membuka ulang pemasang paket.
-- Data mock dan pengujian dibersihkan setelah verifikasi; aplikasi rilis akhir dipasang dengan data default bersih.
+- v1.3.0: upgrade in-place v1.2.0 (versionCode 4) -> v1.3.0 (versionCode 5) berhasil mempertahankan riwayat & data lama; database Room termigrasi ke versi 2 (`sessionType`).
+- v1.3.0 Diskusi AI dengan 3 peserta mock lokal berstatus Siap (Mock Alpha, Mock Beta, Mock Gamma): satu prompt menjalankan 3 giliran berurutan dalam 1 ronde dengan lencana `<Label Provider> - <Model ID>`, payload moderasi dan riwayat `[Label - Model]: isi` terverifikasi di log mock server, emoji 4-byte dari SSE tampil utuh (tanpa karakter pengganti), jeda antar-peserta aktif, dan bilah peserta menampilkan `3/3` serta opsi `1 Ronde`.
+- v1.3.0 aksi cepat: **Lanjut 1 Ronde** menjalankan 3 giliran lanjutan dengan instruksi ronde lanjutan, **Buat Kesimpulan** hanya memanggil peserta aktif pertama dan menyimpan ringkasan, pencentangan peserta mengubah jumlah aktif `3/3` -> `2/3` -> `3/3`.
+- v1.3.0 Stop Generate di tengah giliran menghentikan sisa antrean (peserta ketiga tidak dipanggil, socket klien diputus dan terlihat `CLIENT_DISCONNECTED` di mock server), jawaban parsial tersimpan dengan badge **Dihentikan**.
+- v1.3.0 drawer riwayat menampilkan bagian **DISKUSI AI** terpisah dari percakapan biasa dengan badge `DISKUSI`.
+- Data mock, mock server lokal, dan `adb reverse` dibersihkan setelah verifikasi; aplikasi rilis akhir dipasang dengan data default bersih.
 
 Pengujian failover dan updater menggunakan server mock lokal di host yang diakses perangkat melalui `adb reverse`. Aplikasi hanya mengizinkan cleartext HTTP untuk `localhost`, `127.0.0.1`, dan `10.0.2.2`; provider remote dan endpoint update publik wajib memakai HTTPS.
 
@@ -316,3 +357,5 @@ Pengujian failover dan updater menggunakan server mock lokal di host yang diakse
 - SemVer dibandingkan numerik per komponen (`1.10.0 > 1.9.9`); suffix pre-release/build pada tag diabaikan untuk perbandingan `major.minor.patch`.
 - Aset updater dipilih dari `assets` yang namanya berakhiran `-release.apk`; jika ada beberapa, aset yang namanya memuat versi tag lebih diprioritaskan.
 - Dependensi utama: AGP 8.11.1, Kotlin 2.1.21, Compose BOM 2025.06.01, Room 2.7.1, OkHttp 4.12.0, Security Crypto 1.1.0.
+- Stream SSE didekode per baris lengkap dengan `BufferedSource.readUtf8Line()`; jangan mendekode potongan byte mentah per chunk karena karakter UTF-8 multi-byte dapat terbelah antar-chunk. Fallback font sistem (`FontFamily.Default`) dipertahankan pada teks gelembung dan Markdown agar emoji dari respons model tetap tampil.
+- Database Room versi 2 memakai migrasi `MIGRATION_1_2` untuk menambahkan `sessionType` pada tabel `sessions` dengan nilai default `CHAT`; sesi Diskusi AI memakai nilai `DISKUSI`.

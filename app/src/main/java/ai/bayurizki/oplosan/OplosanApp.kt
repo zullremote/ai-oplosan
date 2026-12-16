@@ -16,7 +16,7 @@ class AppContainer(application: Application) {
     val healthStore: HealthStore = HealthStore(application)
     private val database: OplosanDatabase = OplosanDatabase.create(application)
     val chatRepository: ChatRepository = ChatRepository(database)
-    private val apiClient: ChatApiClient = ChatApiClient()
+    val apiClient: ChatApiClient = ChatApiClient()
     val waterfallRouter: WaterfallRouter = WaterfallRouter(apiClient, healthStore)
     val connectionTester: ConnectionTester = ConnectionTester()
     val updateManager: UpdateManager = UpdateManager(application)

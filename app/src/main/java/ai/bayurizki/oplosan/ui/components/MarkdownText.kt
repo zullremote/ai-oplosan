@@ -138,7 +138,7 @@ fun MarkdownText(
                     }
                     Text(
                         text = inlineMarkdown(block.text, textColor),
-                        style = style,
+                        style = style.copy(fontFamily = FontFamily.Default),
                         color = textColor,
                         fontWeight = FontWeight.Bold
                     )
@@ -146,7 +146,7 @@ fun MarkdownText(
 
                 is MarkdownBlock.Paragraph -> Text(
                     text = inlineMarkdown(block.text, textColor),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
                     color = textColor
                 )
 
@@ -160,7 +160,7 @@ fun MarkdownText(
                     )
                     Text(
                         text = inlineMarkdown(block.text, textColor),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
                         color = textColor,
                         modifier = Modifier.weight(1f)
                     )
@@ -169,14 +169,14 @@ fun MarkdownText(
                 is MarkdownBlock.Numbered -> Row(verticalAlignment = Alignment.Top) {
                     Text(
                         text = "${block.marker}.",
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
                         color = OplosanRedDark,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.widthIn(min = 22.dp)
                     )
                     Text(
                         text = inlineMarkdown(block.text, textColor),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
                         color = textColor,
                         modifier = Modifier.weight(1f)
                     )
@@ -193,7 +193,7 @@ fun MarkdownText(
                     )
                     Text(
                         text = inlineMarkdown(block.text, OplosanTextSecondary),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Default),
                         color = OplosanTextSecondary,
                         fontStyle = FontStyle.Italic,
                         modifier = Modifier.weight(1f)
@@ -293,6 +293,7 @@ private fun AnnotatedString.Builder.appendInline(
 ) {
     val baseStyle = SpanStyle(
         color = baseColor,
+        fontFamily = FontFamily.Default,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
         textDecoration = if (strike) TextDecoration.LineThrough else null
@@ -386,8 +387,11 @@ private fun AnnotatedString.Builder.appendInline(
             }
 
             else -> {
-                emitPlain(text[i].toString())
-                i += 1
+                // Append whole code points so surrogate pairs (4-byte UTF-8 emoji) stay intact.
+                val codePoint = text.codePointAt(i)
+                val charCount = Character.charCount(codePoint)
+                emitPlain(text.substring(i, i + charCount))
+                i += charCount
             }
         }
     }

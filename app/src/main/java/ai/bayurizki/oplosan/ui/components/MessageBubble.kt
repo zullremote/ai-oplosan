@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -102,13 +103,20 @@ fun MessageBubble(
                 null
             }
         }
-        AssistantBubble(
-            text = message.content,
-            meta = meta,
-            status = message.status,
-            attachments = attachments,
-            onCopy = onCopy
-        )
+        if (message.status == MessageStatus.ERROR) {
+            DiscussionErrorBubble(
+                text = message.content,
+                meta = meta
+            )
+        } else {
+            AssistantBubble(
+                text = message.content,
+                meta = meta,
+                status = message.status,
+                attachments = attachments,
+                onCopy = onCopy
+            )
+        }
     }
 }
 
@@ -130,7 +138,7 @@ private fun UserMessageBubble(message: MessageEntity, onCopy: (String, String) -
                         Text(
                             text = message.content,
                             color = OplosanWhite,
-                            style = MaterialTheme.typography.bodyLarge
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default)
                         )
                     }
                 }
@@ -202,7 +210,7 @@ private fun AssistantBubble(
                             onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
                         )
                     }
-                    if (meta != null && meta.showInChatBadge) {
+                    if (meta != null && meta.showBadgeInChat()) {
                         if (text.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
                             HorizontalDivider(color = OplosanBorder)
@@ -250,10 +258,40 @@ private fun AssistantBubble(
     }
 }
 
+private fun ResponseMeta.showBadgeInChat(): Boolean =
+    mode == RoutingMode.DISKUSI || showInChatBadge
+
 /** Small badge inside an AI bubble showing which provider and model answered. */
 @Composable
 fun ProviderBadge(meta: ResponseMeta, modifier: Modifier = Modifier) {
-    // Arena Key 1-3 replies intentionally render without a badge to keep the chat cleaner.
+    if (meta.mode == RoutingMode.DISKUSI) {
+        // Every Diskusi AI reply, including Arena slots, shows `<Label Provider> - <Model ID>`.
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(OplosanBlueSoft)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = null,
+                tint = OplosanBlueDark,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = meta.badgeLabel(),
+                color = OplosanBlueDark,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Default),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        return
+    }
+    // Arena Key 1-3 replies intentionally render without a badge to keep regular chat cleaner.
     if (!meta.showInChatBadge) return
     val arena = meta.mode == RoutingMode.ARENA_PRO
     val container = if (meta.fallback) OplosanAmberSoft else OplosanBlueSoft
@@ -280,7 +318,7 @@ fun ProviderBadge(meta: ResponseMeta, modifier: Modifier = Modifier) {
                     if (meta.fallback) append("  ·  FALLBACK")
                 },
                 color = content,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Default),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -294,6 +332,59 @@ fun ProviderBadge(meta: ResponseMeta, modifier: Modifier = Modifier) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+private fun ResponseMeta.badgeLabel(): String = "$providerLabel - $model"
+
+@Composable
+private fun DiscussionErrorBubble(text: String, meta: ResponseMeta?) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        BrandMark(size = 26.dp, modifier = Modifier.padding(top = 2.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Surface(
+                shape = AiBubbleShape,
+                color = OplosanSurface,
+                border = BorderStroke(1.dp, OplosanRedBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(OplosanRedSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = OplosanRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Giliran ini gagal",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default),
+                            color = OplosanTextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        text = text.ifBlank { "Peserta mengalami gangguan saat menjawab." },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Default),
+                        color = OplosanTextPrimary
+                    )
+                    if (meta != null && meta.mode == RoutingMode.DISKUSI) {
+                        Spacer(Modifier.height(8.dp))
+                        ProviderBadge(meta = meta)
+                    }
+                }
+            }
         }
     }
 }
@@ -330,12 +421,15 @@ fun DraftBubble(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (draft.attemptNumber > 1) {
-                                    "Beralih ke ${draft.attemptLabel ?: "provider berikutnya"}..."
-                                } else {
-                                    "Nungguin si ${draft.attemptLabel ?: "provider"}..."
+                                text = when {
+                                    draft.discussion ->
+                                        "Nungguin si ${draft.attemptLabel ?: "peserta"} berpendapat..."
+                                    draft.attemptNumber > 1 ->
+                                        "Beralih ke ${draft.attemptLabel ?: "provider berikutnya"}..."
+                                    else ->
+                                        "Nungguin si ${draft.attemptLabel ?: "provider"}..."
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Default),
                                 fontWeight = FontWeight.SemiBold,
                                 color = OplosanTextPrimary
                             )
@@ -344,10 +438,17 @@ fun DraftBubble(
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = "Setelah $note",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Default),
                                     color = OplosanAmberText,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (draft.discussion) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Diskusi AI · Ronde ${draft.round}/${draft.totalRounds} · giliran ${draft.turnIndex}/${draft.totalTurns}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Default),
+                                    color = OplosanTextSecondary
                                 )
                             } else if (draft.totalCandidates > 1) {
                                 Spacer(Modifier.height(2.dp))
@@ -376,7 +477,7 @@ fun DraftBubble(
                             StreamingCursor()
                         }
                         val meta = draft.meta
-                        if (meta != null && meta.showInChatBadge) {
+                        if (meta != null && meta.showBadgeInChat()) {
                             Spacer(Modifier.height(10.dp))
                             HorizontalDivider(color = OplosanBorder)
                             Spacer(Modifier.height(8.dp))

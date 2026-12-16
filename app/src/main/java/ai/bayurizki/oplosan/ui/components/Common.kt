@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.data.ProviderGroup
 import ai.bayurizki.oplosan.data.RoutingMode
+import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -126,6 +129,7 @@ fun ModeSegmentedControl(
 ) {
     Row(
         modifier = modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(OplosanSlateSoft)
             .padding(3.dp),
@@ -137,14 +141,25 @@ fun ModeSegmentedControl(
             icon = Icons.AutoMirrored.Rounded.AltRoute,
             selected = mode == RoutingMode.OPLOSAN,
             activeColor = OplosanRed,
-            onClick = { onModeChange(RoutingMode.OPLOSAN) }
+            onClick = { onModeChange(RoutingMode.OPLOSAN) },
+            modifier = Modifier.weight(1f)
         )
         ModeSegment(
             label = "Arena Pro",
             icon = Icons.Rounded.WorkspacePremium,
             selected = mode == RoutingMode.ARENA_PRO,
             activeColor = OplosanBlue,
-            onClick = { onModeChange(RoutingMode.ARENA_PRO) }
+            onClick = { onModeChange(RoutingMode.ARENA_PRO) },
+            modifier = Modifier.weight(1f)
+        )
+        ModeSegment(
+            label = "Diskusi AI",
+            icon = Icons.Rounded.Groups,
+            selected = mode == RoutingMode.DISKUSI,
+            activeColor = OplosanAmber,
+            selectedContentColor = Color(0xFF451A03),
+            onClick = { onModeChange(RoutingMode.DISKUSI) },
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -155,16 +170,19 @@ private fun ModeSegment(
     icon: ImageVector,
     selected: Boolean,
     activeColor: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selectedContentColor: Color = OplosanWhite
 ) {
-    val contentColor = if (selected) OplosanWhite else OplosanTextSecondary
+    val contentColor = if (selected) selectedContentColor else OplosanTextSecondary
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(9.dp))
             .background(if (selected) activeColor else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
