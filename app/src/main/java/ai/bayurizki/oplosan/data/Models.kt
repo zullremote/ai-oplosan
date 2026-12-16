@@ -127,6 +127,24 @@ data class DiscussionParticipant(
     val headerLabel: String get() = DiscussionFormat.header(slot.label, model)
 }
 
+/** One quoted message target for the Diskusi AI reply preview and targeted turn. */
+data class DiscussionReplyTarget(
+    val messageId: String,
+    val senderName: String,
+    val snippet: String,
+    val providerId: String? = null,
+    val providerLabel: String? = null,
+    val model: String? = null
+)
+
+/** Auto-complete option shown when the user types `@` in the Diskusi AI input. */
+data class DiscussionMentionOption(
+    val label: String,
+    val roleLabel: String?,
+    val model: String,
+    val mentionText: String
+)
+
 data class ProviderSlot(
     val id: String,
     val label: String,

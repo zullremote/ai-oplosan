@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -17,10 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -30,11 +34,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,10 +52,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.bayurizki.oplosan.data.DiscussionMentionOption
 import ai.bayurizki.oplosan.ui.PendingAttachment
 import ai.bayurizki.oplosan.ui.theme.OplosanBackground
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -60,6 +76,11 @@ import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
 import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 
+data class ReplyPreview(
+    val senderName: String,
+    val snippet: String
+)
+
 @Composable
 fun ChatInputBar(
     input: String,
@@ -72,8 +93,22 @@ fun ChatInputBar(
     onTakePhoto: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSend: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    placeholder: String = "Tulis pesan...",
+    typingStatus: String? = null,
+    replyPreview: ReplyPreview? = null,
+    onCancelReply: () -> Unit = {},
+    mentionOptions: List<DiscussionMentionOption> = emptyList(),
+    onMentionSelected: (DiscussionMentionOption) -> Unit = {}
 ) {
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(input, selection = TextRange(input.length)))
+    }
+    LaunchedEffect(input) {
+        if (textFieldValue.text != input) {
+            textFieldValue = TextFieldValue(input, selection = TextRange(input.length))
+        }
+    }
     Surface(color = OplosanSurface, shadowElevation = 10.dp) {
         Column(
             modifier = Modifier
@@ -82,6 +117,114 @@ fun ChatInputBar(
                 .imePadding()
         ) {
             HorizontalDivider(color = OplosanBorder)
+            if (typingStatus != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = OplosanRed,
+                        strokeWidth = 1.8.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = typingStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OplosanTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                HorizontalDivider(color = OplosanBorder.copy(alpha = 0.7f))
+            }
+            if (mentionOptions.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(OplosanBackground)
+                        .heightIn(max = 168.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    mentionOptions.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onMentionSelected(option) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = null,
+                                tint = OplosanBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.mentionText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OplosanTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = option.model,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    color = OplosanTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = OplosanBorder.copy(alpha = 0.7f))
+            }
+            if (replyPreview != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(OplosanBlueSoft.copy(alpha = 0.45f))
+                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(OplosanBlue)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Membalas ${replyPreview.senderName}: ${replyPreview.snippet}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onCancelReply,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Batal membalas",
+                            tint = OplosanTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = OplosanBorder.copy(alpha = 0.7f))
+            }
             if (pendingAttachments.isNotEmpty() || attachingCount > 0) {
                 PendingAttachmentsRow(
                     pending = pendingAttachments,
@@ -142,8 +285,11 @@ fun ChatInputBar(
                     border = BorderStroke(1.dp, OplosanBorderStrong)
                 ) {
                     BasicTextField(
-                        value = input,
-                        onValueChange = onInputChange,
+                        value = textFieldValue,
+                        onValueChange = { updated ->
+                            textFieldValue = updated
+                            onInputChange(updated.text)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
@@ -160,7 +306,7 @@ fun ChatInputBar(
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (input.isEmpty()) {
                                     Text(
-                                        text = "Tulis pesan...",
+                                        text = placeholder,
                                         color = OplosanTextMuted,
                                         fontSize = 15.sp,
                                         lineHeight = 21.sp

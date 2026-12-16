@@ -26,6 +26,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 /** One message sent to an OpenAI-compatible /chat/completions endpoint. */
@@ -73,22 +74,32 @@ class ChatApiClient(
             return@channelFlow
         }
 
-        val firstTokenSeen = AtomicBoolean(false)
-        val firstTokenTimedOut = AtomicBoolean(false)
+        val contentTokenSeen = AtomicBoolean(false)
+        val reasoningLogged = AtomicBoolean(false)
+        val activityTimedOut = AtomicBoolean(false)
+        val lastValidEventNanos = AtomicLong(System.nanoTime())
+        // Sliding idle timeout: every valid SSE event (including reasoning_content) resets the deadline.
         val timeoutWatcher = if (firstTokenTimeoutMs != null && firstTokenTimeoutMs > 0L) {
             launch {
+                val timeoutNanos = firstTokenTimeoutMs * 1_000_000L
                 try {
-                    delay(firstTokenTimeoutMs)
-                    if (!firstTokenSeen.get()) {
-                        firstTokenTimedOut.set(true)
-                        AppConsoleLogger.warn(
-                            "API",
-                            "Timeout > ${firstTokenTimeoutMs}ms menunggu respons awal ${slot.label} ($model); request dibatalkan."
-                        )
-                        call.cancel()
+                    while (currentCoroutineContext().isActive) {
+                        val elapsedNanos = System.nanoTime() - lastValidEventNanos.get()
+                        val remainingNanos = timeoutNanos - elapsedNanos
+                        if (remainingNanos <= 0L) {
+                            activityTimedOut.set(true)
+                            AppConsoleLogger.warn(
+                                "API",
+                                "Timeout > ${firstTokenTimeoutMs}ms tanpa event valid dari ${slot.label} ($model); request dibatalkan."
+                            )
+                            call.cancel()
+                            break
+                        }
+                        val sleepMs = (remainingNanos / 1_000_000L).coerceIn(1L, 200L)
+                        delay(sleepMs)
                     }
                 } catch (_: CancellationException) {
-                    // Request completed or was cancelled before the first-token timer fired.
+                    // Request completed or was cancelled before the idle timer fired.
                 }
             }
         } else {
@@ -178,9 +189,17 @@ class ChatApiClient(
                                     streamFailure = parsed.failure
                                     break
                                 }
+                                if (parsed.validEvent) {
+                                    lastValidEventNanos.set(System.nanoTime())
+                                    if (parsed.reasoningContent.isNotEmpty() && reasoningLogged.compareAndSet(false, true)) {
+                                        AppConsoleLogger.info(
+                                            "SSE",
+                                            "Chunk reasoning_content diterima dari ${slot.label} (${model}); timer timeout direset."
+                                        )
+                                    }
+                                }
                                 if (parsed.content.isNotEmpty()) {
-                                    if (firstTokenSeen.compareAndSet(false, true)) {
-                                        timeoutWatcher?.cancel()
+                                    if (contentTokenSeen.compareAndSet(false, true)) {
                                         AppConsoleLogger.info("SSE", "Token pertama diterima dari ${slot.label} (${model})")
                                     }
                                     send(ApiStreamEvent.Delta(parsed.content))
@@ -209,7 +228,7 @@ class ChatApiClient(
                 call.cancel()
                 throw CancellationException("Permintaan dibatalkan", e)
             }
-            if (firstTokenTimedOut.get()) {
+            if (activityTimedOut.get()) {
                 sendTimeoutError(firstTokenTimeoutMs ?: 0L)
             } else {
                 val message = when (e) {

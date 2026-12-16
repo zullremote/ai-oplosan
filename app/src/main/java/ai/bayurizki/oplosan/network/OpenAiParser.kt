@@ -16,8 +16,11 @@ data class ProviderFailure(
 
 data class ParsedChunk(
     val content: String = "",
+    val reasoningContent: String = "",
     val finishReason: String? = null,
-    val failure: ProviderFailure? = null
+    val failure: ProviderFailure? = null,
+    /** True when the chunk was a valid choices/event payload (even if content is still empty). */
+    val validEvent: Boolean = false
 )
 
 /** Classification of one already UTF-8-decoded SSE line. */
@@ -107,10 +110,25 @@ object OpenAiParser {
             val text = choice.opt("text")
             if (text is String) content = text
         }
+        val reasoning = extractReasoning(delta)
 
         val rawFinish = choice.opt("finish_reason")
         val finishReason = if (rawFinish is String && rawFinish.isNotBlank()) rawFinish else null
-        return ParsedChunk(content = content, finishReason = finishReason)
+        return ParsedChunk(
+            content = content,
+            reasoningContent = reasoning,
+            finishReason = finishReason,
+            validEvent = true
+        )
+    }
+
+    private fun extractReasoning(container: JSONObject?): String {
+        if (container == null) return ""
+        for (key in listOf("reasoning_content", "reasoning", "thinking")) {
+            val value = container.opt(key)
+            if (value is String && value.isNotEmpty()) return value
+        }
+        return ""
     }
 
     private fun extractContent(container: JSONObject?): String {

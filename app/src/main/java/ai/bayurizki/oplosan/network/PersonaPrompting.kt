@@ -14,7 +14,7 @@ import ai.bayurizki.oplosan.data.TongkronganRole
 object PersonaPrompting {
     const val SYSTEM_ROLE = "system"
 
-    const val TONGKRONGAN_MAX_TOKENS = 120
+    const val TONGKRONGAN_MAX_TOKENS = 800
 
     const val MODERATOR_SYSTEM_PROMPT =
         "Anda adalah salah satu peserta diskusi kelompok multi-AI yang terdiri dari beberapa model. " +

@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionReplyTarget
 import ai.bayurizki.oplosan.data.DiscussionSettingsState
 import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.MessageEntity
@@ -103,17 +107,20 @@ import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.data.SessionType
+import ai.bayurizki.oplosan.media.ImageUtils
 import ai.bayurizki.oplosan.network.DiscussionOrchestrator
 import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.ChatViewModel
 import ai.bayurizki.oplosan.ui.SettingsViewModel
 import ai.bayurizki.oplosan.ui.components.ChatBackgroundSurface
+import ai.bayurizki.oplosan.ui.components.ChatInputBar
 import ai.bayurizki.oplosan.ui.components.ChatScrollState
 import ai.bayurizki.oplosan.ui.components.DiscussionDraftBubble
 import ai.bayurizki.oplosan.ui.components.DiscussionMessageBubble
 import ai.bayurizki.oplosan.ui.components.MessageBubble
 import ai.bayurizki.oplosan.ui.components.NewRepliesBadge
 import ai.bayurizki.oplosan.ui.components.PersonaSelector
+import ai.bayurizki.oplosan.ui.components.ReplyPreview
 import ai.bayurizki.oplosan.ui.components.SystemNoticeBubble
 import ai.bayurizki.oplosan.ui.components.rememberIsAtBottom
 import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
@@ -138,6 +145,7 @@ import ai.bayurizki.oplosan.ui.theme.OplosanTextSecondary
 import ai.bayurizki.oplosan.ui.theme.OplosanSurface
 import ai.bayurizki.oplosan.ui.theme.OplosanWhite
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Dedicated Diskusi AI panel. The area under the TopBar is intentionally super clean: style,
@@ -163,6 +171,9 @@ fun DiskusiScreen(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val health by settingsViewModel.health.collectAsStateWithLifecycle()
     val discussionSettings by viewModel.discussionSettings.collectAsStateWithLifecycle()
+    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+    val attachingCount by viewModel.attachingCount.collectAsStateWithLifecycle()
+    val replyTarget by viewModel.discussionReplyTarget.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -173,6 +184,26 @@ fun DiskusiScreen(
     var sessionToDelete by remember { mutableStateOf<SessionEntity?>(null) }
     var showDiscussionSettings by rememberSaveable { mutableStateOf(false) }
     var ownMessageScrollSignal by remember { mutableIntStateOf(0) }
+    var cameraTempPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.attachImage(uri)
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = cameraTempPath?.let { File(it) }
+        cameraTempPath = null
+        if (success && file != null && file.exists() && file.length() > 0) {
+            val uri = ImageUtils.uriForFile(context, file)
+            viewModel.attachImage(uri, cleanupFile = file)
+        } else {
+            runCatching { file?.delete() }
+        }
+    }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -203,6 +234,19 @@ fun DiskusiScreen(
         readyParticipants.filter { discussionSettings.isSelected(it.slot.id) }
     }
     val summary = discussionSettings.summary(activeParticipants.size)
+    val roleMap = remember(activeParticipants, discussionSettings.style) {
+        if (discussionSettings.style == DiscussionStyle.TONGKRONGAN) {
+            DiscussionOrchestrator.tongkronganRoles(activeParticipants)
+        } else {
+            emptyMap()
+        }
+    }
+    val mentionOptions = remember(input, activeParticipants, roleMap) {
+        DiscussionOrchestrator.mentionOptions(input, activeParticipants, roleMap)
+    }
+    val replyPreview = replyTarget?.let { target ->
+        ReplyPreview(senderName = target.senderName, snippet = target.snippet)
+    }
     val showDiscussionActions = !isGenerating &&
         messages.any { it.role == MessageRole.ASSISTANT && it.mode == RoutingMode.DISKUSI.name }
     val typingStatus = visibleDraft
@@ -258,18 +302,47 @@ fun DiskusiScreen(
                 )
             },
             bottomBar = {
-                DiskusiInputBar(
+                ChatInputBar(
                     input = input,
                     onInputChange = viewModel::setInput,
+                    pendingAttachments = pendingAttachments,
+                    attachingCount = attachingCount,
                     isGenerating = isGenerating,
-                    typingStatus = typingStatus,
                     focusRequester = focusRequester,
+                    onPickGallery = {
+                        runCatching {
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }.onFailure {
+                            scope.launch { snackbarHostState.showSnackbar("Galeri tidak tersedia di perangkat ini.") }
+                        }
+                    },
+                    onTakePhoto = {
+                        runCatching {
+                            val file = ImageUtils.createCameraTempFile(context)
+                            cameraTempPath = file.absolutePath
+                            val uri = ImageUtils.uriForFile(context, file)
+                            cameraLauncher.launch(uri)
+                        }.onFailure {
+                            cameraTempPath?.let { path -> runCatching { File(path).delete() } }
+                            cameraTempPath = null
+                            scope.launch { snackbarHostState.showSnackbar("Kamera tidak tersedia di perangkat ini.") }
+                        }
+                    },
+                    onRemoveAttachment = viewModel::removePendingAttachment,
                     onSend = {
                         focusManager.clearFocus()
                         viewModel.sendDiscussionMessage()
                         ownMessageScrollSignal += 1
                     },
-                    onStop = viewModel::stopGeneration
+                    onStop = viewModel::stopGeneration,
+                    placeholder = "Tulis topik diskusi...",
+                    typingStatus = typingStatus,
+                    replyPreview = replyPreview,
+                    onCancelReply = viewModel::clearReplyTarget,
+                    mentionOptions = mentionOptions,
+                    onMentionSelected = { option -> viewModel.insertMention(option.mentionText) }
                 )
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
@@ -299,6 +372,7 @@ fun DiskusiScreen(
                             ownMessageScrollSignal = ownMessageScrollSignal,
                             showDiscussionActions = showDiscussionActions,
                             onCopy = copyToClipboard,
+                            onReply = viewModel::setReplyTarget,
                             onRetry = viewModel::retryLast,
                             onDismiss = viewModel::dismissError,
                             onContinueRound = viewModel::continueDiscussionRound,
@@ -775,6 +849,7 @@ private fun DiskusiMessageList(
     ownMessageScrollSignal: Int,
     showDiscussionActions: Boolean,
     onCopy: (String, String) -> Unit,
+    onReply: (MessageEntity) -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onContinueRound: () -> Unit,
@@ -848,9 +923,17 @@ private fun DiskusiMessageList(
         ) {
             items(messages, key = { it.id }) { message ->
                 when (message.role) {
-                    MessageRole.USER -> MessageBubble(message = message, onCopy = onCopy)
+                    MessageRole.USER -> MessageBubble(
+                        message = message,
+                        onCopy = onCopy,
+                        onReply = onReply
+                    )
                     MessageRole.SYSTEM -> SystemNoticeBubble(text = message.content)
-                    else -> DiscussionMessageBubble(message = message, onCopy = onCopy)
+                    else -> DiscussionMessageBubble(
+                        message = message,
+                        onCopy = onCopy,
+                        onReply = onReply
+                    )
                 }
             }
             if (draft != null) {
@@ -984,131 +1067,5 @@ private fun DiskusiEmptyState() {
             color = OplosanTextSecondary,
             textAlign = TextAlign.Center
         )
-    }
-}
-
-@Composable
-private fun DiskusiInputBar(
-    input: String,
-    onInputChange: (String) -> Unit,
-    isGenerating: Boolean,
-    typingStatus: String?,
-    focusRequester: FocusRequester,
-    onSend: () -> Unit,
-    onStop: () -> Unit
-) {
-    Surface(color = OplosanSurface, shadowElevation = 10.dp) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-        ) {
-            HorizontalDivider(color = OplosanBorder)
-            if (typingStatus != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        color = OplosanRed,
-                        strokeWidth = 1.8.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = typingStatus,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OplosanTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                HorizontalDivider(color = OplosanBorder.copy(alpha = 0.7f))
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    color = OplosanBackground,
-                    border = BorderStroke(1.dp, OplosanBorderStrong)
-                ) {
-                    BasicTextField(
-                        value = input,
-                        onValueChange = onInputChange,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        textStyle = TextStyle(
-                            color = OplosanTextPrimary,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp
-                        ),
-                        cursorBrush = SolidColor(OplosanRed),
-                        maxLines = 5,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        decorationBox = { innerTextField ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (input.isEmpty()) {
-                                    Text(
-                                        text = "Tulis topik diskusi...",
-                                        color = OplosanTextMuted,
-                                        fontSize = 15.sp,
-                                        lineHeight = 21.sp
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        }
-                    )
-                }
-                Spacer(Modifier.width(7.dp))
-                if (isGenerating) {
-                    FilledIconButton(
-                        onClick = onStop,
-                        modifier = Modifier.size(44.dp),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = OplosanRed,
-                            contentColor = OplosanWhite
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "Stop Generate",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                } else {
-                    val canSend = input.isNotBlank()
-                    FilledIconButton(
-                        onClick = onSend,
-                        enabled = canSend,
-                        modifier = Modifier.size(44.dp),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = OplosanRed,
-                            contentColor = OplosanWhite,
-                            disabledContainerColor = OplosanBorder,
-                            disabledContentColor = OplosanTextMuted
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Kirim topik diskusi",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 }

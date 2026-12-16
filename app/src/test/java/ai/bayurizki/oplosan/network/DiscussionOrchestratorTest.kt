@@ -231,7 +231,7 @@ class DiscussionOrchestratorTest {
         assertTrue(system.contains(TongkronganRole.SI_RECEH.description))
         assertTrue(system.contains("Karakter aktif (Analis Kritis): Tetap objektif."))
         assertFalse(system.contains(DiscussionOrchestrator.MODERATOR_SYSTEM_PROMPT))
-        assertEquals(120, DiscussionOrchestrator.TONGKRONGAN_MAX_TOKENS)
+        assertEquals(800, DiscussionOrchestrator.TONGKRONGAN_MAX_TOKENS)
     }
 
     @Test
@@ -248,6 +248,110 @@ class DiscussionOrchestratorTest {
             "Google Gemini \u2022 gemini-3.8-flash",
             DiscussionFormat.header("Google Gemini", "gemini-3.8-flash", "   ")
         )
+    }
+
+    @Test
+    fun `mention query options and insertion autocomplete active participants with roles`() {
+        val speakers = listOf(
+            participant("gemini", "Google Gemini", "gemini-3.8-flash"),
+            participant("arena_1", "Arena Key 1", "deepseek-v4p1-flash-1214"),
+            participant("opencode", "OpenCode Free", "deepseek-v4.1-flash-free")
+        )
+        val roles = DiscussionOrchestrator.tongkronganRoles(speakers)
+        assertEquals("Si Receh", roles["gemini"]?.label)
+        assertEquals("Tim Gas", roles["arena_1"]?.label)
+        assertEquals("Tim Mending Enggak", roles["opencode"]?.label)
+
+        assertEquals("", DiscussionOrchestrator.mentionQuery("halo @"))
+        assertEquals("Arena", DiscussionOrchestrator.mentionQuery("cek @Arena"))
+        assertTrue(DiscussionOrchestrator.mentionQuery("tanpa mention") == null)
+
+        val allOptions = DiscussionOrchestrator.mentionOptions("@", speakers, roles)
+        assertEquals(3, allOptions.size)
+        assertTrue(allOptions.any { it.mentionText == "@Arena Key 1 (Tim Gas)" })
+        val filtered = DiscussionOrchestrator.mentionOptions("mending @Mending", speakers, roles)
+        assertEquals(1, filtered.size)
+        assertEquals("@OpenCode Free (Tim Mending Enggak)", filtered.single().mentionText)
+        assertEquals(
+            "halo @Arena Key 1 (Tim Gas) ",
+            DiscussionOrchestrator.insertMention("halo @Aren", "@Arena Key 1 (Tim Gas)")
+        )
+    }
+
+    @Test
+    fun `mentions and reply targets prioritize or narrow the discussion queue`() {
+        val speakers = listOf(
+            participant("gemini", "Google Gemini"),
+            participant("arena_1", "Arena Key 1"),
+            participant("opencode", "OpenCode Free")
+        )
+        val roles = DiscussionOrchestrator.tongkronganRoles(speakers)
+
+        val mentioned = DiscussionOrchestrator.prioritizeParticipants(
+            participants = speakers,
+            text = "halo @Arena Key 1 gimana menurut lu?",
+            replyProviderId = null,
+            replyProviderLabel = null,
+            roles = roles
+        )
+        assertEquals(listOf("arena_1"), mentioned.map { it.slot.id })
+        assertTrue(
+            DiscussionOrchestrator.mentionedParticipants(
+                "@Arena Key 10 bukan target",
+                speakers,
+                roles
+            ).isEmpty()
+        )
+
+        val replied = DiscussionOrchestrator.prioritizeParticipants(
+            participants = speakers,
+            text = "balas ini dong",
+            replyProviderId = "opencode",
+            replyProviderLabel = "OpenCode Free",
+            roles = roles
+        )
+        assertEquals(listOf("opencode", "gemini", "arena_1"), replied.map { it.slot.id })
+        val queue = DiscussionOrchestrator.buildQueue(replied, 1, DiscussionStyle.TONGKRONGAN, roles)
+        assertEquals("Tim Mending Enggak", queue.first().role?.label)
+        assertEquals(listOf("opencode", "gemini", "arena_1"), queue.map { it.participant.slot.id })
+    }
+
+    @Test
+    fun `reply quote context and images are included in discussion payload`() {
+        val persona = Persona("default", "Default (Netral)", "", "", builtIn = true)
+        val image = "data:image/jpeg;base64,AAAA"
+        val messages = DiscussionOrchestrator.buildMessages(
+            history = listOf(
+                DiscussionHistoryEntry(
+                    role = MessageRole.USER,
+                    content = "gambar apa ini?",
+                    replyToSender = "Google Gemini (Si Receh)",
+                    replyToSnippet = "ini gambar kucing",
+                    imageDataUrls = listOf(image)
+                )
+            ),
+            current = participant("arena_1", "Arena Key 1", "deepseek-v4p1-flash-1214"),
+            persona = persona,
+            style = DiscussionStyle.TONGKRONGAN,
+            role = TongkronganRole.TIM_GAS
+        )
+        val userPrompt = messages[1]
+        assertTrue(userPrompt.content.contains("membalas Google Gemini (Si Receh): \"ini gambar kucing\""))
+        assertTrue(userPrompt.content.contains("[Gambar terlampir]"))
+        assertEquals(listOf(image), userPrompt.imageDataUrls)
+        val body = ChatApiClient.buildRequestBody(
+            model = "deepseek-v4p1-flash-1214",
+            messages = messages,
+            maxTokens = 800
+        )
+        val root = org.json.JSONObject(body)
+        assertEquals(800, root.getInt("max_tokens"))
+        val imagePart = root.getJSONArray("messages")
+            .getJSONObject(1)
+            .getJSONArray("content")
+            .getJSONObject(1)
+        assertEquals("image_url", imagePart.getString("type"))
+        assertEquals(image, imagePart.getJSONObject("image_url").getString("url"))
     }
 
     @Test

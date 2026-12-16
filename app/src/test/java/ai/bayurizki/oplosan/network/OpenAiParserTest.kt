@@ -162,10 +162,20 @@ class OpenAiParserTest {
     @Test
     fun `request body includes max_tokens only when provided`() {
         val messages = listOf(ApiMessage(role = "user", content = "hallo gaes"))
-        val limited = JSONObject(ChatApiClient.buildRequestBody("mock-model", messages, maxTokens = 120))
-        assertEquals(120, limited.getInt("max_tokens"))
+        val limited = JSONObject(ChatApiClient.buildRequestBody("mock-model", messages, maxTokens = 800))
+        assertEquals(800, limited.getInt("max_tokens"))
 
         val normal = JSONObject(ChatApiClient.buildRequestBody("mock-model", messages))
         assertFalse(normal.has("max_tokens"))
+    }
+
+    @Test
+    fun `parses reasoning_content chunk and marks it as a valid event`() {
+        val payload = """{"choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":"mikir dulu"},"finish_reason":null}]}"""
+        val parsed = OpenAiParser.parseChunk(payload)
+        assertEquals("mikir dulu", parsed.reasoningContent)
+        assertEquals("", parsed.content)
+        assertTrue(parsed.validEvent)
+        assertNull(parsed.failure)
     }
 }

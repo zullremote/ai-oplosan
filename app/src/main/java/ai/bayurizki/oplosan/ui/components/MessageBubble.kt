@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Groups
@@ -86,10 +87,11 @@ private val UserBubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp
 @Composable
 fun MessageBubble(
     message: MessageEntity,
-    onCopy: (text: String, label: String) -> Unit
+    onCopy: (text: String, label: String) -> Unit,
+    onReply: ((MessageEntity) -> Unit)? = null
 ) {
     if (message.role == MessageRole.USER) {
-        UserMessageBubble(message = message, onCopy = onCopy)
+        UserMessageBubble(message = message, onCopy = onCopy, onReply = onReply)
     } else {
         val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
         val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.discussionRole, message.fallback) {
@@ -113,7 +115,11 @@ fun MessageBubble(
 }
 
 @Composable
-private fun UserMessageBubble(message: MessageEntity, onCopy: (String, String) -> Unit) {
+private fun UserMessageBubble(
+    message: MessageEntity,
+    onCopy: (String, String) -> Unit,
+    onReply: ((MessageEntity) -> Unit)? = null
+) {
     val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 316.dp)) {
@@ -122,6 +128,13 @@ private fun UserMessageBubble(message: MessageEntity, onCopy: (String, String) -
                 color = OplosanBlue
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    if (!message.replyToSnippet.isNullOrBlank()) {
+                        ReplyQuoteBlock(
+                            sender = message.replyToSender?.takeIf { it.isNotBlank() } ?: "Peserta",
+                            snippet = message.replyToSnippet
+                        )
+                        Spacer(Modifier.height(7.dp))
+                    }
                     if (attachments.isNotEmpty()) {
                         AttachmentGrid(paths = attachments)
                         if (message.content.isNotBlank()) Spacer(Modifier.height(8.dp))
@@ -135,21 +148,77 @@ private fun UserMessageBubble(message: MessageEntity, onCopy: (String, String) -
                     }
                 }
             }
-            if (message.content.isNotBlank()) {
-                IconButton(
-                    onClick = { onCopy(message.content, "Pesan disalin") },
-                    modifier = Modifier
-                        .padding(top = 1.dp, end = 2.dp)
-                        .size(30.dp)
+            if (message.content.isNotBlank() || onReply != null) {
+                Row(
+                    modifier = Modifier.padding(top = 1.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Salin pesan",
-                        tint = OplosanTextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    if (onReply != null) {
+                        IconButton(
+                            onClick = { onReply(message) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                contentDescription = "Balas pesan",
+                                tint = OplosanTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    if (message.content.isNotBlank()) {
+                        IconButton(
+                            onClick = { onCopy(message.content, "Pesan disalin") },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Salin pesan",
+                                tint = OplosanTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReplyQuoteBlock(sender: String, snippet: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OplosanWhite.copy(alpha = 0.16f))
+            .padding(6.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(34.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(OplosanWhite.copy(alpha = 0.85f))
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = sender,
+                color = OplosanWhite,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Default),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = snippet,
+                color = OplosanWhite.copy(alpha = 0.86f),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Default),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -641,7 +710,8 @@ private fun DiscussionParticipantHeader(meta: ResponseMeta?) {
 @Composable
 fun DiscussionMessageBubble(
     message: MessageEntity,
-    onCopy: (text: String, label: String) -> Unit
+    onCopy: (text: String, label: String) -> Unit,
+    onReply: ((MessageEntity) -> Unit)? = null
 ) {
     val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
     val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.discussionRole, message.fallback) {
@@ -655,7 +725,9 @@ fun DiscussionMessageBubble(
             meta = meta,
             status = message.status,
             attachments = attachments,
-            onCopy = onCopy
+            onCopy = onCopy,
+            onReply = onReply,
+            message = message
         )
     }
 }
@@ -666,7 +738,9 @@ private fun DiscussionAssistantBubble(
     meta: ResponseMeta?,
     status: String,
     attachments: List<String>,
-    onCopy: (String, String) -> Unit
+    onCopy: (String, String) -> Unit,
+    onReply: ((MessageEntity) -> Unit)? = null,
+    message: MessageEntity? = null
 ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Column(modifier = Modifier.fillMaxWidth(0.94f)) {
@@ -695,6 +769,19 @@ private fun DiscussionAssistantBubble(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (onReply != null && message != null) {
+                    IconButton(
+                        onClick = { onReply(message) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Reply,
+                            contentDescription = "Balas pesan",
+                            tint = OplosanTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
                 if (text.isNotBlank()) {
                     IconButton(
                         onClick = { onCopy(text, "Pesan disalin") },

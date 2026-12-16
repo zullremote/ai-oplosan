@@ -2,6 +2,7 @@ package ai.bayurizki.oplosan.network
 
 import ai.bayurizki.oplosan.data.AppSettings
 import ai.bayurizki.oplosan.data.ArenaModels
+import ai.bayurizki.oplosan.data.DiscussionMentionOption
 import ai.bayurizki.oplosan.data.DiscussionParticipant
 import ai.bayurizki.oplosan.data.DiscussionSettingsState
 import ai.bayurizki.oplosan.data.DiscussionStyle
@@ -19,7 +20,10 @@ data class DiscussionHistoryEntry(
     val role: String,
     val content: String,
     val providerLabel: String? = null,
-    val model: String? = null
+    val model: String? = null,
+    val replyToSender: String? = null,
+    val replyToSnippet: String? = null,
+    val imageDataUrls: List<String> = emptyList()
 )
 
 /** One scheduled speaker turn in a group discussion round. */
@@ -68,6 +72,7 @@ object DiscussionOrchestrator {
             "dan terstruktur dalam poin-poin."
 
     private const val MAX_TRANSCRIPT_ENTRIES = 40
+    private const val MAX_ATTACHED_IMAGES = 6
 
     /** Lists enabled, configured and health-ready ("Siap") provider slots in priority order. */
     fun readyParticipants(
@@ -121,14 +126,15 @@ object DiscussionOrchestrator {
     fun buildQueue(
         participants: List<DiscussionParticipant>,
         rounds: Int,
-        style: DiscussionStyle = DiscussionStyle.TONGKRONGAN
+        style: DiscussionStyle = DiscussionStyle.TONGKRONGAN,
+        roleOverrides: Map<String, TongkronganRole>? = null
     ): List<DiscussionTurn> {
         val safeRounds = rounds.coerceAtLeast(0)
         if (participants.isEmpty() || safeRounds == 0) return emptyList()
-        val roles = if (style == DiscussionStyle.TONGKRONGAN) {
-            tongkronganRoles(participants)
-        } else {
-            emptyMap()
+        val roles = when {
+            roleOverrides != null -> roleOverrides
+            style == DiscussionStyle.TONGKRONGAN -> tongkronganRoles(participants)
+            else -> emptyMap()
         }
         return buildList {
             for (round in 1..safeRounds) {
@@ -143,6 +149,102 @@ object DiscussionOrchestrator {
                 }
             }
         }
+    }
+
+    /** Text after the last `@` while the user is typing a mention; null when not in mention mode. */
+    fun mentionQuery(input: String): String? {
+        val at = input.lastIndexOf('@')
+        if (at < 0) return null
+        val after = input.substring(at + 1)
+        if (after.contains('\n') || after.length > 40) return null
+        return after.trimStart()
+    }
+
+    /** Auto-complete candidates for active participants (with Tongkrongan role labels when present). */
+    fun mentionOptions(
+        input: String,
+        participants: List<DiscussionParticipant>,
+        roles: Map<String, TongkronganRole>
+    ): List<DiscussionMentionOption> {
+        val query = mentionQuery(input) ?: return emptyList()
+        if (participants.isEmpty()) return emptyList()
+        return participants.map { participant ->
+            val roleLabel = roles[participant.slot.id]?.label
+            val mentionText = if (roleLabel != null) {
+                "@${participant.slot.label} ($roleLabel)"
+            } else {
+                "@${participant.slot.label}"
+            }
+            DiscussionMentionOption(
+                label = participant.slot.label,
+                roleLabel = roleLabel,
+                model = participant.model,
+                mentionText = mentionText
+            )
+        }.filter { option ->
+            query.isEmpty() ||
+                option.label.contains(query, ignoreCase = true) ||
+                option.mentionText.contains(query, ignoreCase = true) ||
+                (option.roleLabel?.contains(query, ignoreCase = true) == true)
+        }
+    }
+
+    /** Replaces the active `@query` suffix with the selected mention text. */
+    fun insertMention(input: String, mentionText: String): String {
+        val at = input.lastIndexOf('@')
+        val prefix = if (at >= 0) input.substring(0, at) else input
+        return "$prefix$mentionText "
+    }
+
+    /** Finds active participants explicitly mentioned as `@<Provider>` (or `@<Role>`). */
+    fun mentionedParticipants(
+        text: String,
+        participants: List<DiscussionParticipant>,
+        roles: Map<String, TongkronganRole> = emptyMap()
+    ): List<DiscussionParticipant> {
+        if (!text.contains('@')) return emptyList()
+        return participants.filter { participant ->
+            val names = listOfNotNull(
+                participant.slot.label,
+                roles[participant.slot.id]?.label
+            )
+            names.any { name ->
+                val pattern = Regex(
+                    "(?i)(^|[\\s(])@${Regex.escape(name)}(?=$|[\\s(),.:;!?])"
+                )
+                pattern.containsMatchIn(text)
+            }
+        }
+    }
+
+    /**
+     * Mentioning specific participant(s) narrows the queue to them; replying to an AI speaker puts
+     * that speaker first and keeps the rest of the active panel afterward.
+     */
+    fun prioritizeParticipants(
+        participants: List<DiscussionParticipant>,
+        text: String?,
+        replyProviderId: String?,
+        replyProviderLabel: String?,
+        roles: Map<String, TongkronganRole> = emptyMap()
+    ): List<DiscussionParticipant> {
+        val mentions = text?.takeIf { it.isNotBlank() }
+            ?.let { mentionedParticipants(it, participants, roles) }
+            .orEmpty()
+        if (mentions.isNotEmpty()) return mentions
+
+        val replied = participants.firstOrNull { participant ->
+            (replyProviderId != null && participant.slot.id == replyProviderId) ||
+                (
+                    replyProviderId.isNullOrBlank() &&
+                        !replyProviderLabel.isNullOrBlank() &&
+                        participant.slot.label.equals(replyProviderLabel, ignoreCase = true)
+                    )
+        }
+        if (replied != null) {
+            return listOf(replied) + participants.filterNot { it.slot.id == replied.slot.id }
+        }
+        return participants
     }
 
     fun formatHistoryEntry(label: String, model: String, content: String): String =
@@ -166,9 +268,27 @@ object DiscussionOrchestrator {
     ): List<ApiMessage> {
         val transcript = history.mapNotNull { entry ->
             val content = entry.content.trim()
-            if (content.isEmpty()) return@mapNotNull null
+            val hasImages = entry.imageDataUrls.isNotEmpty()
+            if (content.isEmpty() && !hasImages) return@mapNotNull null
             when (entry.role) {
-                MessageRole.USER -> "Pengguna: $content"
+                MessageRole.USER -> buildString {
+                    append("Pengguna")
+                    val quotedSender = entry.replyToSender?.takeIf { it.isNotBlank() }
+                    val quotedSnippet = entry.replyToSnippet?.takeIf { it.isNotBlank() }
+                    if (quotedSnippet != null) {
+                        append(" (membalas ")
+                        append(quotedSender ?: "Peserta")
+                        append(": \"")
+                        append(quotedSnippet.take(240))
+                        append("\")")
+                    }
+                    append(": ")
+                    if (content.isNotEmpty()) append(content)
+                    if (hasImages) {
+                        if (content.isNotEmpty()) append(" ")
+                        append("[Gambar terlampir]")
+                    }
+                }
                 MessageRole.ASSISTANT -> formatHistoryEntry(
                     label = entry.providerLabel?.takeIf { it.isNotBlank() } ?: "Peserta",
                     model = entry.model?.takeIf { it.isNotBlank() } ?: "model",
@@ -192,12 +312,20 @@ object DiscussionOrchestrator {
             append(turnInstruction)
         }
 
+        val payloadImages = history
+            .flatMap { it.imageDataUrls }
+            .filter { it.isNotBlank() }
+            .takeLast(MAX_ATTACHED_IMAGES)
         return listOf(
             ApiMessage(
                 role = PersonaPrompting.SYSTEM_ROLE,
                 content = PersonaPrompting.discussionSystemPrompt(persona, style, role)
             ),
-            ApiMessage(role = MessageRole.USER, content = prompt)
+            ApiMessage(
+                role = MessageRole.USER,
+                content = prompt,
+                imageDataUrls = payloadImages
+            )
         )
     }
 

@@ -179,4 +179,48 @@ class StreamingUtf8Test {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `reasoning chunks reset the sliding SSE idle timeout`() = runBlocking {
+        val server = MockWebServer()
+        try {
+            val events = (1..5).joinToString("") { index ->
+                val choice = JSONObject().put(
+                    "choices",
+                    JSONArray().put(
+                        JSONObject().put("index", 0).put(
+                            "delta",
+                            JSONObject().put("reasoning_content", "mikir-$index-" + "x".repeat(18))
+                        )
+                    )
+                )
+                "data: $choice\n\n"
+            }
+            val eventBytes = events.substringBefore("\n\n").toByteArray(Charsets.UTF_8).size
+            val body = events + "data: [DONE]\n\n"
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "text/event-stream; charset=utf-8")
+                    .setBody(body)
+                    .throttleBody(eventBytes.toLong(), 80, TimeUnit.MILLISECONDS)
+            )
+            server.start()
+            val startedAt = System.currentTimeMillis()
+            val result = ChatApiClient()
+                .stream(
+                    slot = slot(server.url("/v1").toString().trimEnd('/')),
+                    model = "mock-model",
+                    messages = listOf(ApiMessage(role = "user", content = "Halo")),
+                    firstTokenTimeoutMs = 180L
+                )
+                .toList()
+            val elapsed = System.currentTimeMillis() - startedAt
+            assertTrue("stream should outlive one 180ms timeout window (elapsed=${elapsed}ms)", elapsed > 180)
+            assertTrue(result.none { it is ApiStreamEvent.Error })
+            assertTrue(result.any { it is ApiStreamEvent.Completed })
+        } finally {
+            server.shutdown()
+        }
+    }
 }

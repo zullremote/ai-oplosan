@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import ai.bayurizki.oplosan.OplosanApp
 import ai.bayurizki.oplosan.data.ChatRepository
 import ai.bayurizki.oplosan.data.DiscussionParticipant
+import ai.bayurizki.oplosan.data.DiscussionReplyTarget
 import ai.bayurizki.oplosan.data.DiscussionSettingsState
 import ai.bayurizki.oplosan.data.DiscussionStyle
 import ai.bayurizki.oplosan.data.MessageEntity
@@ -125,6 +126,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _discussionSettings = MutableStateFlow(DiscussionSettingsState())
     val discussionSettings: StateFlow<DiscussionSettingsState> = _discussionSettings.asStateFlow()
 
+    /** Message being quoted/replied to on the Diskusi AI screen. */
+    private val _discussionReplyTarget = MutableStateFlow<DiscussionReplyTarget?>(null)
+    val discussionReplyTarget: StateFlow<DiscussionReplyTarget?> = _discussionReplyTarget.asStateFlow()
+
     private var streamJob: Job? = null
 
     init {
@@ -159,6 +164,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDiscussionStyle(style: DiscussionStyle) {
         _discussionSettings.update { it.withStyle(style) }
+    }
+
+    fun insertMention(mentionText: String) {
+        _input.value = DiscussionOrchestrator.insertMention(_input.value, mentionText)
+    }
+
+    fun setReplyTarget(message: MessageEntity) {
+        val sender = when (message.role) {
+            MessageRole.USER -> "Anda"
+            MessageRole.SYSTEM -> "Sistem"
+            else -> buildString {
+                append(message.providerLabel ?: "Peserta")
+                message.discussionRole?.takeIf { it.isNotBlank() }?.let {
+                    append(" (")
+                    append(it)
+                    append(")")
+                }
+            }
+        }
+        val normalized = message.content.replace(Regex("\\s+"), " ").trim()
+        val rawSnippet = normalized.ifBlank {
+            if (ChatRepository.hasAttachments(message.attachments)) "Gambar terlampir" else ""
+        }
+        val snippet = if (rawSnippet.length > 90) {
+            rawSnippet.take(90).trimEnd() + "..."
+        } else {
+            rawSnippet
+        }
+        _discussionReplyTarget.value = DiscussionReplyTarget(
+            messageId = message.id,
+            senderName = sender,
+            snippet = snippet,
+            providerId = message.providerId,
+            providerLabel = message.providerLabel,
+            model = message.model
+        )
+    }
+
+    fun clearReplyTarget() {
+        _discussionReplyTarget.value = null
     }
 
     fun attachImage(uri: Uri, cleanupFile: File? = null) {
@@ -208,24 +253,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val existingDraft = _draft.value
         if (existingDraft != null && existingDraft.sessionId == _currentSessionId.value && existingDraft.isGenerating) return
 
-        if (normalizedType == SessionType.CHAT && _attachingCount.value > 0) {
+        if (_attachingCount.value > 0) {
             emitEvent("Tunggu pemrosesan gambar selesai.")
             return
         }
         val text = _input.value.trim()
-        val attachments = if (normalizedType == SessionType.CHAT) {
-            _pendingAttachments.value.map { it.path }
-        } else {
-            emptyList()
-        }
-        if (normalizedType == SessionType.CHAT) {
-            if (text.isEmpty() && attachments.isEmpty()) return
-        } else if (text.isEmpty()) {
-            return
-        }
+        val attachments = _pendingAttachments.value.map { it.path }
+        if (text.isEmpty() && attachments.isEmpty()) return
+        val replyTarget = if (normalizedType == SessionType.DISKUSI) _discussionReplyTarget.value else null
 
         _input.value = ""
         _pendingAttachments.value = emptyList()
+        if (normalizedType == SessionType.DISKUSI) {
+            _discussionReplyTarget.value = null
+        }
 
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -242,6 +283,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     role = MessageRole.USER,
                     content = text,
                     attachments = ChatRepository.encodeAttachments(attachments),
+                    replyToMessageId = replyTarget?.messageId,
+                    replyToSender = replyTarget?.senderName,
+                    replyToSnippet = replyTarget?.snippet,
                     createdAt = now
                 )
                 repository.createSessionWithFirstMessage(
@@ -260,13 +304,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     role = MessageRole.USER,
                     content = text,
                     attachments = ChatRepository.encodeAttachments(attachments),
+                    replyToMessageId = replyTarget?.messageId,
+                    replyToSender = replyTarget?.senderName,
+                    replyToSnippet = replyTarget?.snippet,
                     createdAt = now
                 )
                 repository.addMessage(userMessage, now)
                 targetSessionId = currentId
             }
             if (normalizedType == SessionType.DISKUSI) {
-                launchDiscussion(targetSessionId, rounds = _discussionSettings.value.rounds)
+                launchDiscussion(
+                    sessionId = targetSessionId,
+                    rounds = _discussionSettings.value.rounds,
+                    userText = text,
+                    replyTarget = replyTarget
+                )
             } else {
                 launchGeneration(targetSessionId)
             }
@@ -338,6 +390,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
         _pendingAttachments.value = emptyList()
         _discussionSettings.value = DiscussionSettingsState()
+        _discussionReplyTarget.value = null
     }
 
     /** Switches between the dedicated Chat AI and Diskusi AI screens and loads matching history. */
@@ -353,6 +406,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
             _pendingAttachments.value = emptyList()
             _discussionSettings.value = DiscussionSettingsState()
+            _discussionReplyTarget.value = null
         }
         _currentSessionType.value = normalizedType
         val cached = if (normalizedType == SessionType.DISKUSI) {
@@ -382,6 +436,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _draft.value = null
         _currentSessionType.value = targetType
         _currentSessionId.value = sessionId
+        _discussionReplyTarget.value = null
     }
 
     fun deleteSession(sessionId: String) {
@@ -423,7 +478,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         rounds: Int,
         instruction: String? = null,
-        participantsOverride: List<DiscussionParticipant>? = null
+        participantsOverride: List<DiscussionParticipant>? = null,
+        userText: String? = null,
+        replyTarget: DiscussionReplyTarget? = null
     ) {
         val previous = sessionJobOrNull()
         previous?.cancel()
@@ -443,7 +500,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val style = _discussionSettings.value.style
-        val turns = DiscussionOrchestrator.buildQueue(participants, rounds, style)
+        val roles = if (style == DiscussionStyle.TONGKRONGAN) {
+            DiscussionOrchestrator.tongkronganRoles(participants)
+        } else {
+            emptyMap()
+        }
+        val targeted = if (participantsOverride != null) {
+            participants
+        } else {
+            DiscussionOrchestrator.prioritizeParticipants(
+                participants = participants,
+                text = userText,
+                replyProviderId = replyTarget?.providerId,
+                replyProviderLabel = replyTarget?.providerLabel,
+                roles = roles
+            )
+        }
+        if (targeted.size != participants.size || targeted.firstOrNull()?.slot?.id != participants.firstOrNull()?.slot?.id) {
+            AppConsoleLogger.info(
+                "DISKUSI",
+                "Prioritas giliran: ${targeted.joinToString { it.slot.label }}"
+            )
+        }
+        val turns = DiscussionOrchestrator.buildQueue(
+            participants = targeted,
+            rounds = rounds,
+            style = style,
+            roleOverrides = roles
+        )
         if (turns.isEmpty()) return
         val totalTurns = turns.size
         val totalRounds = turns.maxOf { it.round }
@@ -540,6 +624,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sessionJobOrNull(): Job? = streamJob
 
+    private suspend fun buildDiscussionHistory(sessionId: String): List<DiscussionHistoryEntry> =
+        withContext(Dispatchers.IO) {
+            val history = repository.getMessages(sessionId)
+            var imageBudget = MAX_HISTORY_IMAGES
+            val reversed = ArrayList<DiscussionHistoryEntry>(history.size)
+            for (message in history.asReversed()) {
+                when (message.role) {
+                    MessageRole.USER -> {
+                        val dataUrls = ArrayList<String>()
+                        ChatRepository.parseAttachments(message.attachments).forEach { path ->
+                            if (imageBudget > 0) {
+                                val dataUrl = ImageUtils.toDataUrl(File(path))
+                                if (dataUrl != null) {
+                                    dataUrls += dataUrl
+                                    imageBudget -= 1
+                                }
+                            }
+                        }
+                        val content = message.content.trim().ifBlank {
+                            if (dataUrls.isNotEmpty()) "Analisis gambar terlampir." else ""
+                        }
+                        if (content.isNotEmpty() || dataUrls.isNotEmpty()) {
+                            reversed += DiscussionHistoryEntry(
+                                role = MessageRole.USER,
+                                content = content,
+                                replyToSender = message.replyToSender,
+                                replyToSnippet = message.replyToSnippet,
+                                imageDataUrls = dataUrls
+                            )
+                        }
+                    }
+                    MessageRole.ASSISTANT -> {
+                        if (message.status != MessageStatus.ERROR && message.content.isNotBlank()) {
+                            reversed += DiscussionHistoryEntry(
+                                role = MessageRole.ASSISTANT,
+                                content = message.content,
+                                providerLabel = message.providerLabel,
+                                model = message.model
+                            )
+                        }
+                    }
+                }
+            }
+            reversed.reverse()
+            reversed
+        }
+
     private suspend fun runDiscussionTurn(
         sessionId: String,
         streamId: String,
@@ -551,30 +682,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val participant = turn.participant
         val slot = participant.slot
         val meta = participantMeta(participant, turn.role)
-        val history = repository.getMessages(sessionId)
-        val entries = history.mapNotNull { message ->
-            when (message.role) {
-                MessageRole.USER -> {
-                    val content = message.content.trim().ifBlank {
-                        if (ChatRepository.hasAttachments(message.attachments)) "Analisis gambar terlampir." else ""
-                    }
-                    if (content.isEmpty()) null else DiscussionHistoryEntry(MessageRole.USER, content)
-                }
-                MessageRole.ASSISTANT -> {
-                    if (message.status == MessageStatus.ERROR || message.content.isBlank()) {
-                        null
-                    } else {
-                        DiscussionHistoryEntry(
-                            role = MessageRole.ASSISTANT,
-                            content = message.content,
-                            providerLabel = message.providerLabel,
-                            model = message.model
-                        )
-                    }
-                }
-                else -> null
-            }
-        }
+        val entries = buildDiscussionHistory(sessionId)
         val request = DiscussionOrchestrator.buildMessages(
             history = entries,
             current = participant,
