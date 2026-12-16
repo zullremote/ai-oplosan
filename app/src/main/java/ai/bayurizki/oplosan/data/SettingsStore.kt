@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Collections
 import java.util.UUID
 
@@ -26,7 +27,8 @@ import java.util.UUID
 @Suppress("DEPRECATION") // EncryptedSharedPreferences is explicitly required for API-key storage.
 class SettingsStore(context: Context) {
 
-    private val prefs: SharedPreferences = createEncryptedPrefs(context.applicationContext)
+    private val appContext: Context = context.applicationContext
+    private val prefs: SharedPreferences = createEncryptedPrefs(appContext)
     private val lock = Any()
 
     private val _settings = MutableStateFlow(load())
@@ -72,6 +74,16 @@ class SettingsStore(context: Context) {
             PersonaDefaults.DEFAULT_ID
         }
 
+        val storedBackgroundPreset = prefs.getString(KEY_CHAT_BG_PRESET, ChatBackgrounds.DEFAULT_ID)
+            ?: ChatBackgrounds.DEFAULT_ID
+        val backgroundPreset = if (ChatBackgrounds.isValid(storedBackgroundPreset)) {
+            storedBackgroundPreset
+        } else {
+            ChatBackgrounds.DEFAULT_ID
+        }
+        val storedBackgroundImage = prefs.getString(KEY_CHAT_BG_IMAGE, null)
+            ?.takeIf { it.isNotBlank() && File(it).exists() }
+
         return AppSettings(
             providers = providers,
             routingMode = mode,
@@ -79,7 +91,9 @@ class SettingsStore(context: Context) {
             themeMode = themeMode,
             updateEndpoint = updateEndpoint,
             personas = personas,
-            activePersonaId = activePersonaId
+            activePersonaId = activePersonaId,
+            chatBackgroundPreset = backgroundPreset,
+            chatBackgroundImagePath = storedBackgroundImage
         )
     }
 
@@ -94,6 +108,8 @@ class SettingsStore(context: Context) {
                 .putString(KEY_UPDATE_ENDPOINT, next.updateEndpoint)
                 .putString(KEY_PERSONAS, serializePersonas(next.personas))
                 .putString(KEY_ACTIVE_PERSONA, next.activePersonaId)
+                .putString(KEY_CHAT_BG_PRESET, next.chatBackgroundPreset)
+                .putString(KEY_CHAT_BG_IMAGE, next.chatBackgroundImagePath ?: "")
                 .apply()
             _settings.value = next
         }
@@ -117,9 +133,10 @@ class SettingsStore(context: Context) {
         )
     }
 
-    fun addCustom(draft: ProviderDraft) = update { current ->
+    fun addCustom(draft: ProviderDraft): String {
+        val id = "custom_${UUID.randomUUID()}"
         val slot = ProviderSlot(
-            id = "custom_${UUID.randomUUID()}",
+            id = id,
             label = draft.label.trim(),
             baseUrl = draft.baseUrl.trim().trimEnd('/'),
             apiKey = draft.apiKey.trim(),
@@ -128,7 +145,8 @@ class SettingsStore(context: Context) {
             builtIn = false,
             group = ProviderGroup.CUSTOM
         )
-        current.copy(providers = current.providers + slot)
+        update { current -> current.copy(providers = current.providers + slot) }
+        return id
     }
 
     fun updateProvider(id: String, draft: ProviderDraft) = update { current ->
@@ -205,7 +223,36 @@ class SettingsStore(context: Context) {
         current.copy(personas = remaining, activePersonaId = nextActive)
     }
 
+    fun setChatBackgroundPreset(presetId: String) {
+        if (!ChatBackgrounds.isValid(presetId)) return
+        deleteBackgroundFile(_settings.value.chatBackgroundImagePath)
+        update { it.copy(chatBackgroundPreset = presetId, chatBackgroundImagePath = null) }
+    }
+
+    fun setChatBackgroundImage(path: String) {
+        val previous = _settings.value.chatBackgroundImagePath
+        if (previous != path) deleteBackgroundFile(previous)
+        update { it.copy(chatBackgroundImagePath = path) }
+    }
+
+    fun clearChatBackgroundImage() {
+        deleteBackgroundFile(_settings.value.chatBackgroundImagePath)
+        update { it.copy(chatBackgroundImagePath = null) }
+    }
+
+    private fun deleteBackgroundFile(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching {
+            val file = File(path)
+            val backgroundsDir = File(appContext.filesDir, BACKGROUNDS_DIR).canonicalPath
+            if (file.canonicalPath.startsWith(backgroundsDir + File.separator)) {
+                file.delete()
+            }
+        }
+    }
+
     companion object {
+        private const val BACKGROUNDS_DIR = "backgrounds"
         private const val TAG = "SettingsStore"
         private const val FILE_NAME = "oplosan_secure_prefs"
         private const val KEY_PROVIDERS = "providers_json_v1"
@@ -215,6 +262,8 @@ class SettingsStore(context: Context) {
         private const val KEY_UPDATE_ENDPOINT = "update_endpoint_v1"
         private const val KEY_PERSONAS = "personas_json_v1"
         private const val KEY_ACTIVE_PERSONA = "active_persona_id_v1"
+        private const val KEY_CHAT_BG_PRESET = "chat_bg_preset_v1"
+        private const val KEY_CHAT_BG_IMAGE = "chat_bg_image_v1"
 
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)

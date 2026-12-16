@@ -202,7 +202,7 @@ private fun AssistantBubble(
                             onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
                         )
                     }
-                    if (meta != null) {
+                    if (meta != null && meta.showInChatBadge) {
                         if (text.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
                             HorizontalDivider(color = OplosanBorder)
@@ -253,6 +253,8 @@ private fun AssistantBubble(
 /** Small badge inside an AI bubble showing which provider and model answered. */
 @Composable
 fun ProviderBadge(meta: ResponseMeta, modifier: Modifier = Modifier) {
+    // Arena Key 1-3 replies intentionally render without a badge to keep the chat cleaner.
+    if (!meta.showInChatBadge) return
     val arena = meta.mode == RoutingMode.ARENA_PRO
     val container = if (meta.fallback) OplosanAmberSoft else OplosanBlueSoft
     val content = if (meta.fallback) OplosanAmberText else OplosanBlueDark
@@ -331,7 +333,7 @@ fun DraftBubble(
                                 text = if (draft.attemptNumber > 1) {
                                     "Beralih ke ${draft.attemptLabel ?: "provider berikutnya"}..."
                                 } else {
-                                    "Menghubungkan ke ${draft.attemptLabel ?: "provider"}..."
+                                    "Nungguin si ${draft.attemptLabel ?: "provider"}..."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -374,7 +376,7 @@ fun DraftBubble(
                             StreamingCursor()
                         }
                         val meta = draft.meta
-                        if (meta != null) {
+                        if (meta != null && meta.showInChatBadge) {
                             Spacer(Modifier.height(10.dp))
                             HorizontalDivider(color = OplosanBorder)
                             Spacer(Modifier.height(8.dp))

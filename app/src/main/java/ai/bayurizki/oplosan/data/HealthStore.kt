@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class HealthKind { READY, COOLDOWN_429, QUOTA_EXHAUSTED }
+enum class HealthKind { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNVERIFIED }
 
 /** Health marker for a provider slot. READY is the default and is not persisted. */
 data class SlotHealth(
@@ -19,7 +19,8 @@ data class SlotHealth(
 )
 
 /**
- * Tracks per-slot health: Siap, Cooldown 429 (with expiry), or Kuota Habis (until manual reset).
+ * Tracks per-slot health: Siap, Cooldown 429 (with expiry), Kuota Habis (until manual reset),
+ * or Belum Terverifikasi (a newly added/changed key that has not passed a connection test yet).
  * Cooldown markers expire automatically; quota exhausted markers stay until the user resets them.
  */
 class HealthStore(context: Context) {
@@ -58,11 +59,21 @@ class HealthStore(context: Context) {
         }
     }
 
+    /** A key/config is saved but not Siap yet; it must pass a connection test before routing uses it. */
+    fun markUnverified(id: String, message: String) {
+        mutate { map ->
+            map + (id to SlotHealth(HealthKind.UNVERIFIED, 0L, message))
+        }
+    }
+
     fun reset(id: String) = mutate { map -> map - id }
 
     fun remove(id: String) = reset(id)
 
-    fun resetAll() = mutate { emptyMap() }
+    /** Clears cooldown/quota markers, but never promotes an unverified key to READY without a test. */
+    fun resetAll() = mutate { map ->
+        map.filterValues { it.kind == HealthKind.UNVERIFIED }
+    }
 
     private fun mutate(transform: (Map<String, SlotHealth>) -> Map<String, SlotHealth>) {
         synchronized(lock) {

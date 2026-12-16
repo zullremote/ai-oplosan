@@ -22,35 +22,79 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Image pipeline for chat attachments: decode (with EXIF orientation), resize to at most 1280 px,
- * compress to JPEG under a byte budget, persist in app-private storage and expose Base64 data URLs.
+ * Image pipeline: decode (with EXIF orientation), resize, compress to JPEG under a byte budget,
+ * persist in app-private storage and expose Base64 data URLs.
+ *
+ * Attachments use a 1280 px / 1.5 MB budget; chat wallpapers use a larger 2000 px / 3 MB budget.
  */
 object ImageUtils {
     const val MAX_DIMENSION = 1280
     const val MAX_FILE_BYTES = 1_500_000
+    const val BACKGROUND_MAX_DIMENSION = 2000
+    const val BACKGROUND_MAX_BYTES = 3_000_000
     private const val JPEG_QUALITY = 82
+    private const val BACKGROUND_QUALITY = 86
     private const val ATTACHMENTS_DIR = "attachments"
+    private const val BACKGROUNDS_DIR = "backgrounds"
 
     suspend fun compressToAttachment(context: Context, uri: Uri): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val decoded = decodeBitmap(context, uri)
-                ?: throw IOException("Format gambar tidak didukung")
-            val flattened = if (decoded.hasAlpha()) {
-                flattenOntoWhite(decoded).also { decoded.recycle() }
-            } else {
-                decoded
-            }
-            val bytes = try {
-                compressWithBudget(flattened)
-            } finally {
-                flattened.recycle()
-            }
-            val dir = File(context.filesDir, ATTACHMENTS_DIR)
-            if (!dir.exists() && !dir.mkdirs()) throw IOException("Tidak dapat membuat folder lampiran")
-            val file = File(dir, "img_${UUID.randomUUID()}.jpg")
-            file.outputStream().use { out -> out.write(bytes) }
-            file
+            importImage(
+                context = context,
+                uri = uri,
+                directoryName = ATTACHMENTS_DIR,
+                prefix = "img_",
+                maxDimension = MAX_DIMENSION,
+                maxBytes = MAX_FILE_BYTES,
+                startQuality = JPEG_QUALITY,
+                errorMessage = "Tidak dapat membuat folder lampiran"
+            )
         }
+    }
+
+    /** Imports a gallery image as the custom chat wallpaper (max 2000 px, JPEG under 3 MB). */
+    suspend fun importChatBackground(context: Context, uri: Uri): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            importImage(
+                context = context,
+                uri = uri,
+                directoryName = BACKGROUNDS_DIR,
+                prefix = "bg_",
+                maxDimension = BACKGROUND_MAX_DIMENSION,
+                maxBytes = BACKGROUND_MAX_BYTES,
+                startQuality = BACKGROUND_QUALITY,
+                errorMessage = "Tidak dapat membuat folder latar belakang"
+            )
+        }
+    }
+
+    private fun importImage(
+        context: Context,
+        uri: Uri,
+        directoryName: String,
+        prefix: String,
+        maxDimension: Int,
+        maxBytes: Int,
+        startQuality: Int,
+        errorMessage: String
+    ): File {
+        val decoded = decodeBitmap(context, uri, maxDimension)
+            ?: throw IOException("Format gambar tidak didukung")
+        val flattened = if (decoded.hasAlpha()) {
+            flattenOntoWhite(decoded).also { decoded.recycle() }
+        } else {
+            decoded
+        }
+        val bytes = try {
+            compressWithBudget(flattened, maxBytes, startQuality)
+        } finally {
+            flattened.recycle()
+        }
+        val dir = File(context.filesDir, directoryName)
+        if (!dir.exists() && !dir.mkdirs()) throw IOException(errorMessage)
+        val file = File(dir, "$prefix${UUID.randomUUID()}.jpg")
+        file.outputStream().use { out -> out.write(bytes) }
+        return file
     }
 
     /** Reads a compressed attachment as an OpenAI `image_url` data URL. Returns null if missing. */
@@ -88,7 +132,7 @@ object ImageUtils {
     fun uriForFile(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
-    private fun decodeBitmap(context: Context, uri: Uri): Bitmap? {
+    private fun decodeBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
         val resolver = context.contentResolver
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(resolver, uri)
@@ -97,8 +141,8 @@ object ImageUtils {
                 val width = info.size.width
                 val height = info.size.height
                 val longest = max(width, height)
-                if (longest > MAX_DIMENSION) {
-                    val scale = MAX_DIMENSION.toFloat() / longest.toFloat()
+                if (longest > maxDimension) {
+                    val scale = maxDimension.toFloat() / longest.toFloat()
                     decoder.setTargetSize(
                         max(1, (width * scale).roundToInt()),
                         max(1, (height * scale).roundToInt())
@@ -106,12 +150,12 @@ object ImageUtils {
                 }
             }
         } else {
-            decodeLegacy(context, uri)
+            decodeLegacy(context, uri, maxDimension)
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun decodeLegacy(context: Context, uri: Uri): Bitmap? {
+    private fun decodeLegacy(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -119,7 +163,7 @@ object ImageUtils {
 
         var sample = 1
         val longest = max(bounds.outWidth, bounds.outHeight)
-        while (longest / (sample * 2) >= MAX_DIMENSION) sample *= 2
+        while (longest / (sample * 2) >= maxDimension) sample *= 2
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
@@ -128,8 +172,8 @@ object ImageUtils {
         var bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
 
         val currentLongest = max(bitmap.width, bitmap.height)
-        if (currentLongest > MAX_DIMENSION) {
-            val scale = MAX_DIMENSION.toFloat() / currentLongest.toFloat()
+        if (currentLongest > maxDimension) {
+            val scale = maxDimension.toFloat() / currentLongest.toFloat()
             val scaled = Bitmap.createScaledBitmap(
                 bitmap,
                 max(1, (bitmap.width * scale).roundToInt()),
@@ -183,15 +227,15 @@ object ImageUtils {
         return out
     }
 
-    private fun compressWithBudget(source: Bitmap): ByteArray {
+    private fun compressWithBudget(source: Bitmap, maxBytes: Int, startQuality: Int): ByteArray {
         var current = source
         var ownsCurrent = false
-        var quality = JPEG_QUALITY
+        var quality = startQuality
         while (true) {
             val out = ByteArrayOutputStream()
             current.compress(Bitmap.CompressFormat.JPEG, quality, out)
             val bytes = out.toByteArray()
-            if (bytes.size <= MAX_FILE_BYTES) {
+            if (bytes.size <= maxBytes) {
                 if (ownsCurrent) current.recycle()
                 return bytes
             }

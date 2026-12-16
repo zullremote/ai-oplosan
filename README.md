@@ -4,7 +4,7 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 
 - **Nama aplikasi:** AI Oplosan
 - **Package name:** `ai.bayurizki.oplosan`
-- **Versi:** `1.1.1` (`versionCode = 3`)
+- **Versi:** `1.2.0` (`versionCode = 4`)
 - **SDK:** `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`
 - **Repositori:** `https://github.com/zullremote/ai-oplosan`
 - **Rilis terbaru:** `https://github.com/zullremote/ai-oplosan/releases/latest`
@@ -33,6 +33,14 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 | --- | --- |
 | ![Pembaruan](docs/screenshots/07-pembaruan.png) | ![Progres](docs/screenshots/08-progres-unduhan.png) |
 
+| Latar Belakang Chat | Validasi Koneksi API Key |
+| --- | --- |
+| ![Latar Belakang](docs/screenshots/11-latar-belakang.png) | ![Validasi](docs/screenshots/12-validasi-koneksi.png) |
+
+| Status "Nungguin si Provider" |
+| --- |
+| ![Nungguin](docs/screenshots/13-nungguin.png) |
+
 ## Fitur
 
 ### Branding dan UI
@@ -41,6 +49,31 @@ Aplikasi chat Android native berbasis Kotlin dan Jetpack Compose dengan arsitekt
 - Palet merah, putih, kuning amber, dan biru: aksi utama merah, aksen biru, badge peringatan/fallback kuning amber, latar terang `#F8FAFC` dengan kartu putih dan border halus.
 - Edge-to-edge dengan penanganan `WindowInsets` (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) untuk Android 16+.
 - Seluruh tombol dan indikator memakai ikon vektor Material. Tidak ada karakter emoji di kode UI, label, notifikasi, maupun string aplikasi.
+
+### Latar Belakang Chat Kustom (v1.2.0)
+
+- Bagian **Latar Belakang Chat** di tab General menyediakan lima tema bawaan: **Default**, **Biru**, **Merah**, **Amber**, dan **Titik Biru** (pola titik halus).
+- Tombol **Upload** membuka Android Photo Picker untuk memilih gambar dari galeri. Gambar diimpor ke penyimpanan privat aplikasi (`filesDir/backgrounds`, JPEG maksimal 2000 px dan di bawah 3 MB), dipotong mengikuti layar, dan diberi lapisan scrim agar teks serta bubble tetap terbaca.
+- Gambar kustom dapat diganti lewat tombol **Ganti** atau dihapus lewat **Hapus Gambar**; memilih tema bawaan juga otomatis menghapus gambar kustom. Pilihan disimpan persisten di `EncryptedSharedPreferences`.
+- Latar hanya diterapkan di area percakapan; top bar, input bar, dan bubble pesan tetap memakai permukaan solid agar kontras terjaga di Mode Terang maupun Gelap.
+
+### Validasi / Uji Koneksi API Key (v1.2.0)
+
+- Saat menambah provider custom atau menyimpan perubahan provider (**Simpan & Uji**), slot langsung ditandai **Belum Terverifikasi** dan tidak dipakai router sampai lulus uji koneksi.
+- `ConnectionTester` memanggil `GET {baseUrl}/models` dengan header `Authorization: Bearer <API Key>`; bila provider tidak mendukung `/models` (400/404/405/406/501), pengujian jatuh ke request minimal non-streaming `POST {baseUrl}/chat/completions` (`stream:false`, `max_tokens:8`).
+- Hasil uji:
+  - 2xx JSON -> status **Siap** dan snackbar "Koneksi {provider} berhasil. API Key valid, status Siap."
+  - HTTP 429 -> status **Cooldown 429** (menghormati `Retry-After`).
+  - 401/402/403/5xx/timeout/jaringan/respons bukan JSON -> status **Belum Terverifikasi** dengan pesan kegagalan.
+- Setiap kartu provider memiliki ikon **Uji Koneksi** (`NetworkCheck`) untuk menguji ulang kapan saja; indikator "Menguji koneksi..." tampil selama proses.
+- **Reset Semua Status** tidak pernah mengubah key yang Belum Terverifikasi menjadi Siap; hanya uji koneksi yang berhasil yang dapat mempromosikannya. Key lama dari versi sebelumnya tetap dianggap sudah terverifikasi (migrasi aman).
+
+### Penyempurnaan v1.2.0
+
+- Badge **Arena Key 1/2/3** dihapus dari bubble balasan AI (baik Arena Pro maupun fallback Oplosan) agar tampilan chat lebih bersih; badge provider lain seperti Google Gemini, OpenCode, dan provider custom tetap tampil.
+- Teks status tunggu provider diubah dari "Menghubungkan ke {provider}..." menjadi **"Nungguin si {provider}..."**.
+- Tombol back sistem saat navigation drawer terbuka sekarang menutup drawer terlebih dahulu, bukan keluar dari aplikasi.
+- Pill **"Belum ada key"** di banner Oplosan kini dapat diklik dan membuka Pengaturan langsung ke tab **API Key**.
 
 ### Pengaturan Terfilter: General, API Key, Tentang (v1.1.1)
 
@@ -129,8 +162,9 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── OpenAiParser.kt           # Parser SSE/JSON, klasifikasi HTTP error, Retry-After
 │   ├── ChatApiClient.kt          # Klien streaming OkHttp (SSE) + request JSON
 │   ├── PersonaPrompting.kt       # Penyisipan pesan system persona di indeks 0
+│   ├── ConnectionTester.kt       # Uji koneksi/API key via /models + fallback chat minimal
 │   └── WaterfallRouter.kt        # Logika Oplosan, Arena Pro, health failover
-├── media/ImageUtils.kt           # Decode/EXIF/resize/compress JPEG + Base64 data URL
+├── media/ImageUtils.kt           # Decode/EXIF/resize/compress JPEG + Base64 data URL + impor wallpaper
 ├── update/
 │   ├── UpdateParser.kt           # SemVer, parser GitHub Releases API, filter aset -release.apk
 │   ├── UpdateManager.kt          # Cek rilis + unduh APK streaming dengan progres 0-100%
@@ -140,7 +174,7 @@ app/src/main/java/ai/bayurizki/oplosan/
 │   ├── SettingsViewModel.kt      # Provider, tema, persona, state machine updater
 │   ├── OplosanAppRoot.kt         # Tema dinamis, system bar, shell chat + pengaturan
 │   ├── theme/                    # Palet terang/gelap, tipografi, Material 3 theme
-│   ├── components/               # Top bar, bubble, Markdown, input bar, PersonaSelector, badge, logo
+│   ├── components/               # Top bar, bubble, Markdown, input bar, PersonaSelector, ChatBackground, badge, logo
 │   └── screens/                  # ChatScreen, DrawerContent, SettingsScreen (tab General/API Key/Tentang)
 └── util/Formatters.kt            # Format waktu relatif dan ukuran file
 ```
@@ -182,10 +216,10 @@ Prasyarat: JDK 17+, Android SDK Platform 36, Build Tools 36.0.0, dan koneksi int
 ./build.sh clean
 ```
 
-Hasil build v1.1.1:
+Hasil build v1.2.0:
 
-- `dist/AI-Oplosan-1.1.1-debug.apk`
-- `dist/AI-Oplosan-1.1.1-release.apk`
+- `dist/AI-Oplosan-1.2.0-debug.apk`
+- `dist/AI-Oplosan-1.2.0-release.apk`
 - Output Gradle asli: `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`
 
 ### Signing rilis permanen
@@ -224,12 +258,13 @@ ANDROID_SDK_ROOT=/path/ke/android-sdk ./build.sh
 ./gradlew --no-daemon testDebugUnitTest
 ```
 
-Cakupan saat ini (35 test, semuanya lulus):
+Cakupan saat ini (47 test, semuanya lulus):
 
 - `OpenAiParserTest` (11 test): parsing delta SSE, content array, non-streaming JSON, envelope error, kebijakan status failover, `Retry-After`, endpoint, dan request JSON teks + gambar.
-- `SettingsStoreTest` (12 test): enam slot bawaan, round-trip JSON provider, model Arena, judul sesi, lampiran, default v1.1.0 (tema, endpoint GitHub, tiga persona bawaan), round-trip persona kustom, fallback persona aktif, dan validasi parser persona.
+- `SettingsStoreTest` (14 test): enam slot bawaan, round-trip JSON provider, model Arena, judul sesi, lampiran, default tema/endpoint/persona, round-trip persona kustom, fallback persona aktif, parser persona, default lima preset latar belakang chat, dan aturan badge Arena vs provider lain.
 - `PersonaPromptingTest` (4 test): Default tidak menambah pesan system, persona non-default disisipkan di indeks 0, prompt kosong dilewati aman, dan serialisasi `system` sebagai string biasa pada request JSON.
-- `UpdateParserTest` (8 test): parsing `tag_name`, changelog, filter aset `-release.apk`, pemilihan aset sesuai versi tag, rilis tanpa aset, error JSON/tag, SemVer dengan awalan `v` dan suffix, perbandingan versi terhadap `1.1.0`, serta endpoint default repositori.
+- `UpdateParserTest` (8 test): parsing `tag_name`, changelog, filter aset `-release.apk`, pemilihan aset sesuai versi tag, rilis tanpa aset, error JSON/tag, SemVer dengan awalan `v` dan suffix, perbandingan versi, serta endpoint default repositori.
+- `ConnectionTesterTest` (10 test, MockWebServer): `/models` 200 + header Bearer, 401, 429 dengan `Retry-After`, 500 tanpa fallback, fallback 404 ke chat non-streaming, kegagalan fallback, respons HTML 200 ditolak, kegagalan jaringan, key bawaan kosong, dan pembentukan URL `/models`.
 
 ### Lint
 
@@ -252,6 +287,10 @@ Build diverifikasi pada perangkat Android 16 (API 36) via ADB, termasuk skenario
 - Lampiran galeri 2000x1500 px terkompresi menjadi JPEG 1280 px (38 KB) dan terkirim sebagai `image_url` Base64; lampiran kamera melalui FileProvider juga berhasil.
 - Tema: Mode Terang dan Mode Gelap diterapkan langsung, ikon status/navigation bar mengikuti, dan pilihan tetap bertahan setelah aplikasi ditutup paksa. Latar gelap terverifikasi `#0F172A` dan permukaan `#1E293B`.
 - Pengaturan terfilter: tab **General**, **API Key**, dan **Tentang** diuji di Mode Terang dan Mode Gelap; tiap tab hanya menampilkan grupnya sendiri, posisi scroll direset saat berpindah tab, dan dialog tetap berfungsi.
+- v1.2.0: tombol back menutup drawer tanpa keluar aplikasi; pill "Belum ada key" membuka Pengaturan langsung ke tab API Key; teks "Nungguin si {provider}..." tampil pada routing; balasan Arena Key tidak lagi menampilkan badge provider.
+- Validasi koneksi diuji dengan mock: `/models` 200 -> Siap, 401 -> Belum Terverifikasi, 429 + `Retry-After` -> Cooldown 429, dan edit ulang ke endpoint valid -> Siap.
+- Latar belakang chat: preset Biru diterapkan ke area percakapan, upload gambar dari galeri tampil sebagai wallpaper dengan scrim dan tombol Ganti/Hapus Gambar, lalu dikembalikan ke Default.
+- Upgrade in-place v1.1.1 -> v1.2.0 berhasil dan mempertahankan API Key serta riwayat percakapan pengguna di perangkat.
 - Karakter: menambah karakter kustom "Guru Sabar", mengedit, memilih lewat dropdown toolbar, menghapus karakter aktif (otomatis kembali ke Default), serta memverifikasi request mock: `system` di indeks 0 untuk karakter kustom dan "Teknisi & Kode", dan tidak ada `system` untuk Default (Netral).
 - Updater dengan mock GitHub Releases API lokal: respons versi sama (`v1.1.0` -> "sudah versi terbaru"), error HTTP 503, rilis `v1.2.0` dengan changelog dan aset `AI-Oplosan-1.2.0-release.apk`, unduhan progresif (terlihat 40% dan 85%), validasi APK, pengalihan ke layar izin "Install unknown apps" saat izin belum ada, lalu pembukaan otomatis Package Installer setelah izin diberikan. Tombol **Pasang Sekarang** juga membuka ulang pemasang paket.
 - Data mock dan pengujian dibersihkan setelah verifikasi; aplikasi rilis akhir dipasang dengan data default bersih.
@@ -260,7 +299,7 @@ Pengujian failover dan updater menggunakan server mock lokal di host yang diakse
 
 ## Keamanan dan Privasi
 
-- API Key, Base URL, model, mode routing, model Arena, tema, URL endpoint update, persona, dan karakter aktif disimpan di `EncryptedSharedPreferences` (AES-256-GCM untuk value, AES-256-SIV untuk key, master key di Android Keystore).
+- API Key, Base URL, model, mode routing, model Arena, tema, URL endpoint update, persona, karakter aktif, serta pilihan latar belakang chat disimpan di `EncryptedSharedPreferences` (AES-256-GCM untuk value, AES-256-SIV untuk key, master key di Android Keystore).
 - API Key tidak pernah ditampilkan penuh di UI; hanya status tersimpan dan empat karakter terakhir.
 - `android:allowBackup="false"` serta `data_extraction_rules.xml` mengecualikan seluruh data aplikasi dari backup cloud dan transfer perangkat.
 - Permission `REQUEST_INSTALL_PACKAGES` hanya dipakai untuk memasang APK pembaruan aplikasi sendiri; APK yang diunduh divalidasi sebagai arsip valid dengan package name `ai.bayurizki.oplosan` sebelum pemasang paket dibuka.

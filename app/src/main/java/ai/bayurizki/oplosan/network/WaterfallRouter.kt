@@ -197,7 +197,7 @@ class WaterfallRouter(
         if (healthy.isEmpty()) {
             return Prepared(
                 emptyList(),
-                "Semua provider aktif sedang Cooldown 429 atau Kuota Habis. Tunggu cooldown berakhir atau tekan Reset Status di Pengaturan."
+                "Semua provider aktif belum terverifikasi, sedang Cooldown 429, atau Kuota Habis. Uji koneksi atau tekan Reset Status di Pengaturan."
             )
         }
 
@@ -222,7 +222,7 @@ class WaterfallRouter(
         if (healthy.isEmpty()) {
             return Prepared(
                 emptyList(),
-                "Semua API Key Arena sedang Cooldown 429 atau Kuota Habis. Tunggu cooldown berakhir atau tekan Reset Status di Pengaturan."
+                "Semua API Key Arena belum terverifikasi, sedang Cooldown 429, atau Kuota Habis. Uji koneksi atau tekan Reset Status di Pengaturan."
             )
         }
 

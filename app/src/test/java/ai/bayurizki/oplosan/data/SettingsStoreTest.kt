@@ -196,4 +196,39 @@ class SettingsStoreTest {
         assertEquals(ThemeMode.DARK, settings.themeMode)
         assertEquals(custom, settings.updateEndpoint)
     }
+
+    @Test
+    fun `v1_2 defaults include built-in chat background presets`() {
+        val defaults = AppSettings()
+        assertEquals(ChatBackgrounds.DEFAULT_ID, defaults.chatBackgroundPreset)
+        assertNull(defaults.chatBackgroundImagePath)
+
+        assertEquals(5, ChatBackgrounds.PRESETS.size)
+        assertEquals(5, ChatBackgrounds.PRESETS.map { it.id }.toSet().size)
+        assertEquals(
+            listOf("default", "blue", "red", "amber", "dots"),
+            ChatBackgrounds.PRESETS.map { it.id }
+        )
+        assertTrue(ChatBackgrounds.isValid(ChatBackgrounds.DOTS_ID))
+        assertFalse(ChatBackgrounds.isValid("neon"))
+        assertEquals(ChatBackgrounds.DEFAULT_ID, ChatBackgrounds.find("unknown").id)
+    }
+
+    @Test
+    fun `arena key replies hide the chat badge while other providers keep it`() {
+        val arenaPro = ResponseMeta("arena_1", "Arena Key 1", "gpt-6.2-sol", RoutingMode.ARENA_PRO, fallback = false)
+        assertFalse(arenaPro.showInChatBadge)
+
+        val arenaFallback = ResponseMeta("arena_2", "Arena Key 2", "deepseek-v4p1-flash-1214", RoutingMode.OPLOSAN, fallback = true)
+        assertFalse(arenaFallback.showInChatBadge)
+
+        val renamedArena = ResponseMeta("custom_x", "Arena Key 2", "m", RoutingMode.OPLOSAN, fallback = false)
+        assertFalse(renamedArena.showInChatBadge)
+
+        val gemini = ResponseMeta("gemini", "Google Gemini", "gemini-3.8-flash", RoutingMode.OPLOSAN, fallback = true)
+        assertTrue(gemini.showInChatBadge)
+
+        val custom = ResponseMeta("custom_123", "Mock OpenCode", "deepseek-v4.1-flash-free", RoutingMode.OPLOSAN, fallback = false)
+        assertTrue(custom.showInChatBadge)
+    }
 }

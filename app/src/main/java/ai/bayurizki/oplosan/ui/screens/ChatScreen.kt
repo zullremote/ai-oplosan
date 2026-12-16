@@ -3,6 +3,7 @@ package ai.bayurizki.oplosan.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,6 +86,7 @@ import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.ChatViewModel
 import ai.bayurizki.oplosan.ui.SettingsViewModel
 import ai.bayurizki.oplosan.ui.components.BrandMark
+import ai.bayurizki.oplosan.ui.components.ChatBackgroundSurface
 import ai.bayurizki.oplosan.ui.components.ChatInputBar
 import ai.bayurizki.oplosan.ui.components.DraftBubble
 import ai.bayurizki.oplosan.ui.components.MessageBubble
@@ -142,7 +144,10 @@ private fun promptSuggestions(): List<PromptSuggestion> = listOf(
 )
 
 @Composable
-fun ChatScreen(onOpenSettings: () -> Unit) {
+fun ChatScreen(
+    onOpenSettings: () -> Unit,
+    onOpenApiKeySettings: () -> Unit
+) {
     val viewModel: ChatViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel()
     val context = LocalContext.current
@@ -162,6 +167,11 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     val snackbarHostState = remember { SnackbarHostState() }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+
+    // System back closes the history drawer first instead of leaving the app.
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
 
     var sessionToDelete by remember { mutableStateOf<SessionEntity?>(null) }
     var cameraTempPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -251,7 +261,8 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
                     personas = settings.personas,
                     activePersonaId = settings.activePersonaId,
                     onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
-                    onMenuClick = { scope.launch { drawerState.open() } }
+                    onMenuClick = { scope.launch { drawerState.open() } },
+                    onOpenApiKeySettings = onOpenApiKeySettings
                 )
             },
             bottomBar = {
@@ -293,31 +304,35 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
-            Box(
+            ChatBackgroundSurface(
+                presetId = settings.chatBackgroundPreset,
+                customImagePath = settings.chatBackgroundImagePath,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when {
-                    !initialized -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = OplosanRed, strokeWidth = 2.5.dp)
-                    }
-
-                    messages.isEmpty() && visibleDraft == null -> EmptyState(
-                        onSuggestionClick = { suggestion ->
-                            viewModel.setInput(suggestion)
-                            focusRequester.requestFocus()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when {
+                        !initialized -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = OplosanRed, strokeWidth = 2.5.dp)
                         }
-                    )
 
-                    else -> ChatMessageList(
-                        sessionId = currentSessionId,
-                        messages = messages,
-                        draft = visibleDraft,
-                        onCopy = copyToClipboard,
-                        onRetry = viewModel::retryLast,
-                        onDismiss = viewModel::dismissError
-                    )
+                        messages.isEmpty() && visibleDraft == null -> EmptyState(
+                            onSuggestionClick = { suggestion ->
+                                viewModel.setInput(suggestion)
+                                focusRequester.requestFocus()
+                            }
+                        )
+
+                        else -> ChatMessageList(
+                            sessionId = currentSessionId,
+                            messages = messages,
+                            draft = visibleDraft,
+                            onCopy = copyToClipboard,
+                            onRetry = viewModel::retryLast,
+                            onDismiss = viewModel::dismissError
+                        )
+                    }
                 }
             }
         }

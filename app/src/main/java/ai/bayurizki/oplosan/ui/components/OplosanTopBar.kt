@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.DropdownMenu
@@ -73,7 +74,8 @@ fun OplosanTopBar(
     personas: List<Persona>,
     activePersonaId: String,
     onPersonaChange: (String) -> Unit,
-    onMenuClick: () -> Unit
+    onMenuClick: () -> Unit,
+    onOpenApiKeySettings: () -> Unit
 ) {
     Surface(color = OplosanSurface) {
         Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -143,11 +145,21 @@ fun OplosanTopBar(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(6.dp))
-                    PillBadge(
-                        text = if (activeSlotCount == 0) "Belum ada key" else "$activeSlotCount aktif",
-                        containerColor = OplosanAmber.copy(alpha = 0.28f),
-                        contentColor = OplosanAmberText
-                    )
+                    if (activeSlotCount == 0) {
+                        PillBadge(
+                            text = "Belum ada key",
+                            containerColor = OplosanAmber.copy(alpha = 0.28f),
+                            contentColor = OplosanAmberText,
+                            trailingIcon = Icons.Rounded.ChevronRight,
+                            onClick = onOpenApiKeySettings
+                        )
+                    } else {
+                        PillBadge(
+                            text = "$activeSlotCount aktif",
+                            containerColor = OplosanAmber.copy(alpha = 0.28f),
+                            contentColor = OplosanAmberText
+                        )
+                    }
                 }
             } else {
                 Row(

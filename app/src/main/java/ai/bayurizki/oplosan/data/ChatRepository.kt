@@ -140,4 +140,9 @@ data class ResponseMeta(
     val model: String,
     val mode: RoutingMode,
     val fallback: Boolean
-)
+) {
+    /** Arena Key 1-3 replies stay clean: no provider/key badge is rendered in the chat bubble. */
+    val showInChatBadge: Boolean
+        get() = providerId !in ProviderDefaults.ARENA_IDS &&
+            !providerLabel.startsWith("Arena Key ", ignoreCase = true)
+}

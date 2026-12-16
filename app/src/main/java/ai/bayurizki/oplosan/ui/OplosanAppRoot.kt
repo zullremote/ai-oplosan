@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.ThemeMode
 import ai.bayurizki.oplosan.ui.screens.ChatScreen
 import ai.bayurizki.oplosan.ui.screens.SettingsScreen
+import ai.bayurizki.oplosan.ui.screens.SettingsTab
 import ai.bayurizki.oplosan.ui.theme.OplosanTheme
 
 /** Two-screen app shell: chat (with history drawer) and full-screen provider settings. */
@@ -49,10 +50,23 @@ fun OplosanAppRoot() {
 
     OplosanTheme(darkTheme = darkTheme) {
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var settingsTabName by rememberSaveable { mutableStateOf(SettingsTab.GENERAL.name) }
+
+        val openSettings: (SettingsTab) -> Unit = { tab ->
+            settingsTabName = tab.name
+            showSettings = true
+        }
+
         if (showSettings) {
-            SettingsScreen(onBack = { showSettings = false })
+            SettingsScreen(
+                initialTab = SettingsTab.entries.firstOrNull { it.name == settingsTabName } ?: SettingsTab.GENERAL,
+                onBack = { showSettings = false }
+            )
         } else {
-            ChatScreen(onOpenSettings = { showSettings = true })
+            ChatScreen(
+                onOpenSettings = { openSettings(SettingsTab.GENERAL) },
+                onOpenApiKeySettings = { openSettings(SettingsTab.API_KEYS) }
+            )
         }
     }
 }

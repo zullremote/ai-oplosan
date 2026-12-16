@@ -1,6 +1,7 @@
 package ai.bayurizki.oplosan.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ai.bayurizki.oplosan.BuildConfig
@@ -11,6 +12,8 @@ import ai.bayurizki.oplosan.data.ProviderDraft
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SlotHealth
 import ai.bayurizki.oplosan.data.ThemeMode
+import ai.bayurizki.oplosan.media.ImageUtils
+import ai.bayurizki.oplosan.network.ConnectionTestResult
 import ai.bayurizki.oplosan.update.ApkInstaller
 import ai.bayurizki.oplosan.update.UpdateException
 import ai.bayurizki.oplosan.update.UpdateInfo
@@ -52,6 +55,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val store = container.settingsStore
     private val healthStore = container.healthStore
     private val updateManager = container.updateManager
+    private val connectionTester = container.connectionTester
 
     val settings: StateFlow<AppSettings> = store.settings
     val health: StateFlow<Map<String, SlotHealth>> = healthStore.health
@@ -62,7 +66,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _updateEvents = MutableSharedFlow<UpdateEvent>(extraBufferCapacity = 4)
     val updateEvents: SharedFlow<UpdateEvent> = _updateEvents.asSharedFlow()
 
+    private val _testingSlotIds = MutableStateFlow<Set<String>>(emptySet())
+    val testingSlotIds: StateFlow<Set<String>> = _testingSlotIds.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
     private var downloadJob: Job? = null
+    private var backgroundImportJob: Job? = null
 
     // ---------------------------------------------------------------------
     // Providers
@@ -71,9 +82,59 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setEnabled(id: String, enabled: Boolean) = store.setEnabled(id, enabled)
 
-    fun addCustom(draft: ProviderDraft) = store.addCustom(draft)
+    /** Saves a new custom provider, marks it Belum Terverifikasi, then runs a connection test. */
+    fun addCustomProvider(draft: ProviderDraft) {
+        val id = store.addCustom(draft)
+        startValidation(id)
+    }
 
-    fun updateProvider(id: String, draft: ProviderDraft) = store.updateProvider(id, draft)
+    /** Saves edits, marks the slot Belum Terverifikasi, then runs a connection test before it can be Siap. */
+    fun updateProviderAndValidate(id: String, draft: ProviderDraft) {
+        store.updateProvider(id, draft)
+        startValidation(id)
+    }
+
+    private fun startValidation(id: String) {
+        healthStore.markUnverified(id, "Menunggu uji koneksi.")
+        testProviderConnection(id)
+    }
+
+    /** Tests endpoint + API key. Only a successful test promotes the slot to Siap. */
+    fun testProviderConnection(id: String) {
+        if (id in _testingSlotIds.value) return
+        val slot = store.settings.value.providers.firstOrNull { it.id == id } ?: return
+        if (slot.builtIn && slot.apiKey.isBlank()) {
+            _events.tryEmit("API Key ${slot.label} belum diisi.")
+            return
+        }
+        _testingSlotIds.update { it + id }
+        viewModelScope.launch {
+            val result = connectionTester.test(slot)
+            if (store.settings.value.providers.any { it.id == id }) {
+                applyConnectionResult(id, result)
+            }
+            _testingSlotIds.update { it - id }
+            _events.tryEmit(connectionResultMessage(slot.label, result))
+        }
+    }
+
+    private fun applyConnectionResult(id: String, result: ConnectionTestResult) {
+        when {
+            result.success -> healthStore.markReady(id)
+            result.httpCode == 429 -> healthStore.markCooldown(
+                id = id,
+                retryAfterSeconds = result.retryAfterSeconds ?: DEFAULT_TEST_COOLDOWN_SECONDS,
+                message = result.message
+            )
+            else -> healthStore.markUnverified(id, result.message)
+        }
+    }
+
+    private fun connectionResultMessage(label: String, result: ConnectionTestResult): String = when {
+        result.success -> "Koneksi $label berhasil. API Key valid, status Siap."
+        result.httpCode == 429 -> "Koneksi $label: ${result.message} Status Cooldown 429."
+        else -> "Uji koneksi $label gagal: ${result.message} Status belum terverifikasi."
+    }
 
     fun deleteCustom(id: String) {
         store.deleteCustom(id)
@@ -87,6 +148,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setArenaModel(modelId: String) = store.setArenaModel(modelId)
 
     fun setRoutingMode(mode: RoutingMode) = store.setRoutingMode(mode)
+
+    // ---------------------------------------------------------------------
+    // Chat background personalization
+    // ---------------------------------------------------------------------
+    fun setChatBackgroundPreset(presetId: String) = store.setChatBackgroundPreset(presetId)
+
+    fun clearChatBackgroundImage() = store.clearChatBackgroundImage()
+
+    fun importChatBackground(uri: Uri) {
+        if (backgroundImportJob?.isActive == true) return
+        backgroundImportJob = viewModelScope.launch {
+            val result = ImageUtils.importChatBackground(getApplication(), uri)
+            result.onSuccess { file ->
+                store.setChatBackgroundImage(file.absolutePath)
+                _events.tryEmit("Latar belakang chat diperbarui.")
+            }.onFailure {
+                _events.tryEmit("Gambar latar tidak dapat diproses. Coba gambar lain.")
+            }
+        }
+    }
 
     // ---------------------------------------------------------------------
     // Theme, persona and update endpoint preferences
@@ -317,6 +398,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         downloadJob?.cancel()
+        backgroundImportJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        private const val DEFAULT_TEST_COOLDOWN_SECONDS = 60L
     }
 }

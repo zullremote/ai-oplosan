@@ -1,6 +1,9 @@
 package ai.bayurizki.oplosan.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,8 +13,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,16 +45,19 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -57,7 +65,9 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
@@ -101,6 +111,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextStyle
@@ -119,6 +133,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.bayurizki.oplosan.data.ArenaModels
+import ai.bayurizki.oplosan.data.ChatBackgrounds
 import ai.bayurizki.oplosan.BuildConfig
 import ai.bayurizki.oplosan.data.Persona
 import ai.bayurizki.oplosan.data.PersonaDefaults
@@ -135,6 +150,8 @@ import ai.bayurizki.oplosan.ui.UpdateEvent
 import ai.bayurizki.oplosan.ui.UpdateMessageKind
 import ai.bayurizki.oplosan.ui.UpdateUiState
 import ai.bayurizki.oplosan.ui.components.BrandMark
+import ai.bayurizki.oplosan.ui.components.ChatBackgroundPreview
+import ai.bayurizki.oplosan.ui.components.FileImage
 import ai.bayurizki.oplosan.ui.components.GroupTag
 import ai.bayurizki.oplosan.ui.components.MarkdownText
 import ai.bayurizki.oplosan.ui.components.PillBadge
@@ -163,24 +180,39 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private enum class DisplayStatus { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNCONFIGURED }
+private enum class DisplayStatus { READY, COOLDOWN_429, QUOTA_EXHAUSTED, UNCONFIGURED, UNVERIFIED }
 
-private enum class SettingsTab(val label: String, val icon: ImageVector) {
+enum class SettingsTab(val label: String, val icon: ImageVector) {
     GENERAL("General", Icons.Rounded.Tune),
     API_KEYS("API Key", Icons.Rounded.Key),
     ABOUT("Tentang", Icons.Rounded.Info)
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(
+    initialTab: SettingsTab = SettingsTab.GENERAL,
+    onBack: () -> Unit
+) {
     val viewModel: SettingsViewModel = viewModel()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val health by viewModel.health.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val testingSlotIds by viewModel.testingSlotIds.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val backgroundPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.importChatBackground(uri)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     // Returning from the "install unknown apps" system screen auto-opens the installer once granted.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -228,7 +260,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var showAddPersona by remember { mutableStateOf(false) }
     var deletingPersona by remember { mutableStateOf<Persona?>(null) }
 
-    var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
+    var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
 
     BackHandler(onBack = onBack)
 
@@ -303,6 +335,39 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 onDelete = { persona -> deletingPersona = persona }
                             )
                         }
+
+                        item(key = "background-header") {
+                            SectionHeader(
+                                title = "Latar Belakang Chat",
+                                subtitle = "Personalisasi latar percakapan dengan tema bawaan atau gambar dari galeri."
+                            )
+                        }
+
+                        item(key = "background-section") {
+                            ChatBackgroundCard(
+                                presetId = settings.chatBackgroundPreset,
+                                customImagePath = settings.chatBackgroundImagePath,
+                                onSelectPreset = { id ->
+                                    viewModel.setChatBackgroundPreset(id)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Latar belakang: ${ChatBackgrounds.find(id).label}")
+                                    }
+                                },
+                                onPickImage = {
+                                    runCatching {
+                                        backgroundPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        scope.launch { snackbarHostState.showSnackbar("Galeri tidak tersedia di perangkat ini.") }
+                                    }
+                                },
+                                onClearImage = {
+                                    viewModel.clearChatBackgroundImage()
+                                    scope.launch { snackbarHostState.showSnackbar("Gambar latar dihapus.") }
+                                }
+                            )
+                        }
                     }
 
                     SettingsTab.API_KEYS -> {
@@ -335,6 +400,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 slot = slot,
                                 healthMap = health,
                                 now = now,
+                                isTesting = slot.id in testingSlotIds,
                                 onToggle = { enabled -> viewModel.setEnabled(slot.id, enabled) },
                                 onMoveUp = { viewModel.moveProvider(slot.id, -1) },
                                 onMoveDown = { viewModel.moveProvider(slot.id, +1) },
@@ -342,6 +408,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                     viewModel.resetHealth(slot.id)
                                     scope.launch { snackbarHostState.showSnackbar("Status ${slot.label} direset.") }
                                 },
+                                onTest = { viewModel.testProviderConnection(slot.id) },
                                 onEdit = { editingSlot = slot },
                                 onDelete = { deletingSlot = slot }
                             )
@@ -422,9 +489,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             hasStoredKey = currentEditing.apiKey.isNotBlank(),
             onDismiss = { editingSlot = null },
             onSave = { draft ->
-                viewModel.updateProvider(currentEditing.id, draft)
+                viewModel.updateProviderAndValidate(currentEditing.id, draft)
                 editingSlot = null
-                scope.launch { snackbarHostState.showSnackbar("Provider ${draft.label} diperbarui.") }
             }
         )
     }
@@ -436,9 +502,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             hasStoredKey = false,
             onDismiss = { showAddDialog = false },
             onSave = { draft ->
-                viewModel.addCustom(draft)
+                viewModel.addCustomProvider(draft)
                 showAddDialog = false
-                scope.launch { snackbarHostState.showSnackbar("Provider custom ditambahkan.") }
             }
         )
     }
@@ -783,9 +848,11 @@ private fun ProviderCard(
     slot: ProviderSlot,
     healthMap: Map<String, SlotHealth>,
     now: Long,
+    isTesting: Boolean,
     onToggle: (Boolean) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onTest: () -> Unit,
     onReset: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -795,6 +862,7 @@ private fun ProviderCard(
         slot.builtIn && slot.apiKey.isBlank() -> DisplayStatus.UNCONFIGURED
         effective.kind == HealthKind.COOLDOWN_429 -> DisplayStatus.COOLDOWN_429
         effective.kind == HealthKind.QUOTA_EXHAUSTED -> DisplayStatus.QUOTA_EXHAUSTED
+        effective.kind == HealthKind.UNVERIFIED -> DisplayStatus.UNVERIFIED
         else -> DisplayStatus.READY
     }
     val remainingSeconds = if (displayStatus == DisplayStatus.COOLDOWN_429) {
@@ -808,16 +876,17 @@ private fun ProviderCard(
         DisplayStatus.COOLDOWN_429 -> if (remainingSeconds > 0) "Cooldown 429 · ${remainingSeconds} dtk" else "Cooldown 429"
         DisplayStatus.QUOTA_EXHAUSTED -> "Kuota Habis"
         DisplayStatus.UNCONFIGURED -> "Belum Ada API Key"
+        DisplayStatus.UNVERIFIED -> "Belum Terverifikasi"
     }
     val statusContainer = when (displayStatus) {
         DisplayStatus.READY -> OplosanBlueSoft
-        DisplayStatus.COOLDOWN_429 -> OplosanAmberSoft
+        DisplayStatus.COOLDOWN_429, DisplayStatus.UNVERIFIED -> OplosanAmberSoft
         DisplayStatus.QUOTA_EXHAUSTED -> OplosanRedSoft
         DisplayStatus.UNCONFIGURED -> OplosanSlateSoft
     }
     val statusContent = when (displayStatus) {
         DisplayStatus.READY -> OplosanBlueDark
-        DisplayStatus.COOLDOWN_429 -> OplosanAmberText
+        DisplayStatus.COOLDOWN_429, DisplayStatus.UNVERIFIED -> OplosanAmberText
         DisplayStatus.QUOTA_EXHAUSTED -> OplosanRedDark
         DisplayStatus.UNCONFIGURED -> OplosanTextSecondary
     }
@@ -826,6 +895,7 @@ private fun ProviderCard(
         DisplayStatus.COOLDOWN_429 -> Icons.Rounded.Timer
         DisplayStatus.QUOTA_EXHAUSTED -> Icons.Rounded.Block
         DisplayStatus.UNCONFIGURED -> Icons.Rounded.Key
+        DisplayStatus.UNVERIFIED -> Icons.Rounded.HourglassEmpty
     }
 
     val keyStatus = when {
@@ -842,6 +912,7 @@ private fun ProviderCard(
         displayStatus == DisplayStatus.COOLDOWN_429 -> "Otomatis pulih saat cooldown berakhir"
         displayStatus == DisplayStatus.QUOTA_EXHAUSTED -> "Tekan reset untuk mencoba lagi"
         displayStatus == DisplayStatus.UNCONFIGURED -> "Isi API Key lewat tombol edit"
+        displayStatus == DisplayStatus.UNVERIFIED -> "Tekan ikon uji koneksi untuk verifikasi"
         else -> "Siap digunakan"
     }
 
@@ -856,6 +927,8 @@ private fun ProviderCard(
         ProviderGroup.CUSTOM -> OplosanAmberText
     }
     val switchTrack = if (slot.group == ProviderGroup.ARENA) OplosanBlue else OplosanRed
+    val canTest = !isTesting && (slot.apiKey.isNotBlank() || !slot.builtIn)
+    val canReset = !isTesting && (effective.kind == HealthKind.COOLDOWN_429 || effective.kind == HealthKind.QUOTA_EXHAUSTED)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -930,27 +1003,51 @@ private fun ProviderCard(
             Spacer(Modifier.height(10.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(statusContainer)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = statusIcon,
-                        contentDescription = null,
-                        tint = statusContent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusContent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                if (isTesting) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(OplosanAmberSoft)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            color = OplosanAmberText,
+                            strokeWidth = 1.8.dp
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Menguji koneksi...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OplosanAmberText,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(statusContainer)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = null,
+                            tint = statusContent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusContent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -992,10 +1089,17 @@ private fun ProviderCard(
                     onClick = onMoveDown
                 )
                 CardIconButton(
+                    icon = Icons.Rounded.NetworkCheck,
+                    contentDescription = "Uji koneksi ${slot.label}",
+                    enabled = canTest,
+                    tint = OplosanBlue,
+                    onClick = onTest
+                )
+                CardIconButton(
                     icon = Icons.Rounded.Refresh,
                     contentDescription = "Reset status ${slot.label}",
-                    enabled = effective.kind != HealthKind.READY,
-                    tint = if (effective.kind != HealthKind.READY) OplosanRed else OplosanTextMuted,
+                    enabled = canReset,
+                    tint = if (canReset) OplosanRed else OplosanTextMuted,
                     onClick = onReset
                 )
                 CardIconButton(
@@ -1323,6 +1427,226 @@ private fun SecurityCard() {
     }
 }
 
+
+@Composable
+private fun ChatBackgroundCard(
+    presetId: String,
+    customImagePath: String?,
+    onSelectPreset: (String) -> Unit,
+    onPickImage: () -> Unit,
+    onClearImage: () -> Unit
+) {
+    val customFile = remember(customImagePath) {
+        customImagePath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+    }
+    val customActive = customFile != null
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = OplosanSurface,
+        border = BorderStroke(1.dp, OplosanBorder)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(OplosanBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Latar Belakang Chat",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = OplosanTextPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Pilih tema bawaan atau unggah gambar dari galeri.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OplosanTextSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                ChatBackgrounds.PRESETS.forEach { preset ->
+                    BackgroundTile(
+                        label = preset.label,
+                        selected = !customActive && presetId == preset.id,
+                        onClick = { onSelectPreset(preset.id) }
+                    ) {
+                        ChatBackgroundPreview(
+                            presetId = preset.id,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                }
+                BackgroundTile(
+                    label = if (customActive) "Ganti" else "Upload",
+                    selected = customActive,
+                    onClick = onPickImage
+                ) {
+                    if (customFile != null) {
+                        FileImage(
+                            path = customFile.absolutePath,
+                            modifier = Modifier.matchParentSize(),
+                            contentDescription = "Latar belakang chat kustom",
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(OplosanSlateSoft),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                tint = OplosanBlue,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Media",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OplosanTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (customActive) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = OplosanBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Gambar kustom aktif",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = OplosanTextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onClearImage,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = OplosanRed,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Hapus Gambar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OplosanRed
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Ketuk Upload untuk memilih gambar latar dari galeri. Gambar dipotong otomatis mengikuti layar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = OplosanTextMuted,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundTile(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(54.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 54.dp, height = 76.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .border(
+                    if (selected) 2.dp else 1.dp,
+                    if (selected) OplosanBlue else OplosanBorder,
+                    RoundedCornerShape(12.dp)
+                )
+                .clickable(onClick = onClick)
+                .semantics {
+                    contentDescription = "Latar belakang $label"
+                    this.selected = selected
+                }
+        ) {
+            content()
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(OplosanBlue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Dipilih",
+                        tint = OplosanWhite,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) OplosanBlueDark else OplosanTextSecondary,
+            maxLines = 1,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 private fun validateBaseUrl(raw: String): String? {
     val value = raw.trim()
     if (value.isEmpty()) return "Base URL wajib diisi."
@@ -1474,9 +1798,9 @@ private fun ProviderEditorDialog(
                         supportingText = {
                             Text(
                                 when {
-                                    isEdit && hasStoredKey -> "Biarkan kosong untuk mempertahankan API Key yang tersimpan."
-                                    isEdit -> "Belum ada API Key tersimpan. Isi untuk mengaktifkan provider ini."
-                                    else -> "API Key disimpan terenkripsi di perangkat."
+                                    isEdit && hasStoredKey -> "Kosongkan untuk mempertahankan API Key. Koneksi diuji ulang saat disimpan."
+                                    isEdit -> "Belum ada API Key tersimpan. Isi untuk mengaktifkan; koneksi diuji saat disimpan."
+                                    else -> "API Key disimpan terenkripsi dan diuji koneksinya sebelum status Siap."
                                 }
                             )
                         }
@@ -1531,7 +1855,7 @@ private fun ProviderEditorDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = OplosanRed, contentColor = OplosanWhite)
                         ) {
                             Text(
-                                text = if (isEdit) "Simpan Perubahan" else "Simpan Provider",
+                                text = "Simpan & Uji",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )

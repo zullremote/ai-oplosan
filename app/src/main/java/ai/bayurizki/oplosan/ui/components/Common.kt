@@ -75,13 +75,19 @@ fun PillBadge(
     contentColor: Color,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    trailingIcon: ImageVector? = null,
+    onClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(100.dp))
             .background(containerColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(
+                horizontal = if (onClick != null) 9.dp else 8.dp,
+                vertical = if (onClick != null) 5.dp else 3.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
@@ -100,6 +106,15 @@ fun PillBadge(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis
         )
+        if (trailingIcon != null) {
+            Spacer(Modifier.width(3.dp))
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+        }
     }
 }
 

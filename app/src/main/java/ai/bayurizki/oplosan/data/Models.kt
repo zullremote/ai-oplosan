@@ -51,7 +51,9 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val updateEndpoint: String = UpdateDefaults.DEFAULT_ENDPOINT,
     val personas: List<Persona> = PersonaDefaults.builtIns(),
-    val activePersonaId: String = PersonaDefaults.DEFAULT_ID
+    val activePersonaId: String = PersonaDefaults.DEFAULT_ID,
+    val chatBackgroundPreset: String = ChatBackgrounds.DEFAULT_ID,
+    val chatBackgroundImagePath: String? = null
 ) {
     /** Returns the active persona, falling back to Default (Netral) if it was removed. */
     fun activePersona(): Persona =
@@ -119,6 +121,29 @@ object UpdateDefaults {
     const val GITHUB_REPO = "ai-oplosan"
     const val DEFAULT_ENDPOINT = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val APK_ASSET_SUFFIX = "-release.apk"
+}
+
+data class ChatBackgroundPreset(val id: String, val label: String)
+
+/** Built-in chat wallpaper presets. A custom image (if set) overrides the active preset. */
+object ChatBackgrounds {
+    const val DEFAULT_ID = "default"
+    const val BLUE_ID = "blue"
+    const val RED_ID = "red"
+    const val AMBER_ID = "amber"
+    const val DOTS_ID = "dots"
+
+    val PRESETS: List<ChatBackgroundPreset> = listOf(
+        ChatBackgroundPreset(DEFAULT_ID, "Default"),
+        ChatBackgroundPreset(BLUE_ID, "Biru"),
+        ChatBackgroundPreset(RED_ID, "Merah"),
+        ChatBackgroundPreset(AMBER_ID, "Amber"),
+        ChatBackgroundPreset(DOTS_ID, "Titik Biru")
+    )
+
+    fun isValid(id: String): Boolean = PRESETS.any { it.id == id }
+
+    fun find(id: String): ChatBackgroundPreset = PRESETS.firstOrNull { it.id == id } ?: PRESETS.first()
 }
 
 /** Editable fields from the provider editor dialog. */

@@ -6,6 +6,7 @@ import ai.bayurizki.oplosan.data.HealthStore
 import ai.bayurizki.oplosan.data.OplosanDatabase
 import ai.bayurizki.oplosan.data.SettingsStore
 import ai.bayurizki.oplosan.network.ChatApiClient
+import ai.bayurizki.oplosan.network.ConnectionTester
 import ai.bayurizki.oplosan.network.WaterfallRouter
 import ai.bayurizki.oplosan.update.UpdateManager
 
@@ -17,6 +18,7 @@ class AppContainer(application: Application) {
     val chatRepository: ChatRepository = ChatRepository(database)
     private val apiClient: ChatApiClient = ChatApiClient()
     val waterfallRouter: WaterfallRouter = WaterfallRouter(apiClient, healthStore)
+    val connectionTester: ConnectionTester = ConnectionTester()
     val updateManager: UpdateManager = UpdateManager(application)
 }
 
