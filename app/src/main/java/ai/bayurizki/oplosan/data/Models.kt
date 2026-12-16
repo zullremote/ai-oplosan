@@ -11,6 +11,21 @@ enum class RoutingMode {
 object SessionType {
     const val CHAT = "CHAT"
     const val DISKUSI = "DISKUSI"
+
+    val ALL: List<String> = listOf(CHAT, DISKUSI)
+
+    /** Unknown or legacy values safely fall back to a regular chat session. */
+    fun normalize(type: String?): String = if (type == DISKUSI) DISKUSI else CHAT
+
+    fun isDiscussion(type: String?): Boolean = normalize(type) == DISKUSI
+}
+
+/** Shared formatting helpers for Diskusi AI participant labels. */
+object DiscussionFormat {
+    const val HEADER_SEPARATOR = "\u2022"
+
+    /** WhatsApp-style in-bubble header: `<Label Provider> • <Model ID>`. */
+    fun header(label: String, model: String): String = "$label $HEADER_SEPARATOR $model"
 }
 
 /** Theme preference persisted in [SettingsStore]. */
@@ -38,8 +53,11 @@ data class DiscussionParticipant(
     val slot: ProviderSlot,
     val model: String
 ) {
-    /** Full badge label shown on every discussion reply: `<Label Provider> - <Model ID>`. */
+    /** Transcript label used in payload history: `<Label Provider> - <Model ID>`. */
     val badgeLabel: String get() = "${slot.label} - $model"
+
+    /** WhatsApp-style bubble header: `<Label Provider> • <Model ID>`. */
+    val headerLabel: String get() = DiscussionFormat.header(slot.label, model)
 }
 
 data class ProviderSlot(

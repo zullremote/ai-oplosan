@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.data.ChatRepository
+import ai.bayurizki.oplosan.data.DiscussionFormat
 import ai.bayurizki.oplosan.data.MessageEntity
 import ai.bayurizki.oplosan.data.MessageRole
 import ai.bayurizki.oplosan.data.MessageStatus
@@ -61,6 +62,7 @@ import ai.bayurizki.oplosan.data.ResponseMeta
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.ui.ChatDraft
 import ai.bayurizki.oplosan.ui.DraftPhase
+import ai.bayurizki.oplosan.ui.theme.DiscussionParticipantStyle
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -88,20 +90,8 @@ fun MessageBubble(
         UserMessageBubble(message = message, onCopy = onCopy)
     } else {
         val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
-        val meta = remember(message.providerLabel, message.model, message.mode, message.fallback) {
-            val label = message.providerLabel
-            val model = message.model
-            if (label != null && model != null) {
-                ResponseMeta(
-                    providerId = message.providerId.orEmpty(),
-                    providerLabel = label,
-                    model = model,
-                    mode = runCatching { RoutingMode.valueOf(message.mode.orEmpty()) }.getOrDefault(RoutingMode.OPLOSAN),
-                    fallback = message.fallback
-                )
-            } else {
-                null
-            }
+        val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.fallback) {
+            responseMetaFor(message)
         }
         if (message.status == MessageStatus.ERROR) {
             DiscussionErrorBubble(
@@ -594,6 +584,247 @@ private fun ErrorBubble(
                         color = OplosanTextSecondary,
                         style = MaterialTheme.typography.labelMedium
                     )
+                }
+            }
+        }
+    }
+}
+
+
+private fun responseMetaFor(message: MessageEntity): ResponseMeta? {
+    val label = message.providerLabel
+    val model = message.model
+    return if (label != null && model != null) {
+        ResponseMeta(
+            providerId = message.providerId.orEmpty(),
+            providerLabel = label,
+            model = model,
+            mode = runCatching { RoutingMode.valueOf(message.mode.orEmpty()) }.getOrDefault(RoutingMode.OPLOSAN),
+            fallback = message.fallback
+        )
+    } else {
+        null
+    }
+}
+
+private val DiscussionBubbleShape = RoundedCornerShape(
+    topStart = 4.dp,
+    topEnd = 16.dp,
+    bottomEnd = 16.dp,
+    bottomStart = 16.dp
+)
+
+@Composable
+private fun DiscussionParticipantHeader(meta: ResponseMeta?) {
+    if (meta == null) return
+    val key = DiscussionParticipantStyle.keyFor(meta.providerId, meta.providerLabel, meta.model)
+    val accent = DiscussionParticipantStyle.colorFor(key)
+    Text(
+        text = DiscussionFormat.header(meta.providerLabel, meta.model),
+        color = accent,
+        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Default),
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 12.sp,
+        lineHeight = 15.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+/**
+ * WhatsApp-group style AI bubble for Diskusi AI: participant name/model is a colored header inside
+ * the top of the bubble and there is no provider badge underneath.
+ */
+@Composable
+fun DiscussionMessageBubble(
+    message: MessageEntity,
+    onCopy: (text: String, label: String) -> Unit
+) {
+    val attachments = remember(message.attachments) { ChatRepository.parseAttachments(message.attachments) }
+    val meta = remember(message.providerId, message.providerLabel, message.model, message.mode, message.fallback) {
+        responseMetaFor(message)
+    }
+    if (message.status == MessageStatus.ERROR) {
+        DiscussionErrorCard(text = message.content, meta = meta)
+    } else {
+        DiscussionAssistantBubble(
+            text = message.content,
+            meta = meta,
+            status = message.status,
+            attachments = attachments,
+            onCopy = onCopy
+        )
+    }
+}
+
+@Composable
+private fun DiscussionAssistantBubble(
+    text: String,
+    meta: ResponseMeta?,
+    status: String,
+    attachments: List<String>,
+    onCopy: (String, String) -> Unit
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Column(modifier = Modifier.fillMaxWidth(0.94f)) {
+            Surface(
+                shape = DiscussionBubbleShape,
+                color = OplosanSurface,
+                border = BorderStroke(1.dp, OplosanBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    DiscussionParticipantHeader(meta)
+                    if (meta != null) Spacer(Modifier.height(4.dp))
+                    if (attachments.isNotEmpty()) {
+                        AttachmentGrid(paths = attachments)
+                        if (text.isNotBlank()) Spacer(Modifier.height(8.dp))
+                    }
+                    if (text.isNotBlank()) {
+                        MarkdownText(
+                            text = text,
+                            onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (text.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCopy(text, "Pesan disalin") },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Salin pesan",
+                            tint = OplosanTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                if (status == MessageStatus.STOPPED) {
+                    PillBadge(
+                        text = "Dihentikan",
+                        containerColor = OplosanAmberSoft,
+                        contentColor = OplosanAmberText,
+                        icon = Icons.Rounded.Stop
+                    )
+                } else if (status == MessageStatus.PARTIAL) {
+                    PillBadge(
+                        text = "Terputus",
+                        containerColor = OplosanAmberSoft,
+                        contentColor = OplosanAmberText,
+                        icon = Icons.Rounded.WarningAmber
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscussionErrorCard(text: String, meta: ResponseMeta?) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f),
+            shape = DiscussionBubbleShape,
+            color = OplosanSurface,
+            border = BorderStroke(1.dp, OplosanRedBorder)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                DiscussionParticipantHeader(meta)
+                if (meta != null) Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(OplosanRedSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = OplosanRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Giliran ini gagal",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default),
+                        color = OplosanTextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    text = text.ifBlank { "Peserta mengalami gangguan saat menjawab." },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Default),
+                    color = OplosanTextPrimary
+                )
+            }
+        }
+    }
+}
+
+/** WhatsApp-group style streaming / typing draft bubble for the dedicated Diskusi AI screen. */
+@Composable
+fun DiscussionDraftBubble(
+    draft: ChatDraft,
+    onCopy: (String, String) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (draft.phase == DraftPhase.ERROR) {
+        ErrorBubble(draft = draft, onRetry = onRetry, onDismiss = onDismiss, onCopy = onCopy)
+        return
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f),
+            shape = DiscussionBubbleShape,
+            color = OplosanSurface,
+            border = BorderStroke(1.dp, OplosanBorder)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                DiscussionParticipantHeader(draft.meta)
+                if (draft.meta != null) Spacer(Modifier.height(5.dp))
+                if (draft.phase == DraftPhase.ROUTING) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            color = OplosanRed,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nungguin si ${draft.attemptLabel ?: "peserta"} berpendapat...",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Default),
+                                fontWeight = FontWeight.SemiBold,
+                                color = OplosanTextPrimary
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Diskusi AI · Ronde ${draft.round}/${draft.totalRounds} · giliran ${draft.turnIndex}/${draft.totalTurns}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Default),
+                                color = OplosanTextSecondary
+                            )
+                        }
+                    }
+                } else {
+                    MarkdownText(
+                        text = draft.text,
+                        onCopyCode = { code -> onCopy(code, "Blok kode disalin") }
+                    )
+                    if (draft.phase == DraftPhase.STREAMING) {
+                        Spacer(Modifier.height(4.dp))
+                        StreamingCursor()
+                    }
                 }
             }
         }

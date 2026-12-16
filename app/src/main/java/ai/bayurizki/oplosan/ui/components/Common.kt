@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.bayurizki.oplosan.data.ProviderGroup
 import ai.bayurizki.oplosan.data.RoutingMode
-import ai.bayurizki.oplosan.ui.theme.OplosanAmber
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberSoft
 import ai.bayurizki.oplosan.ui.theme.OplosanAmberText
 import ai.bayurizki.oplosan.ui.theme.OplosanBlue
@@ -150,15 +148,6 @@ fun ModeSegmentedControl(
             selected = mode == RoutingMode.ARENA_PRO,
             activeColor = OplosanBlue,
             onClick = { onModeChange(RoutingMode.ARENA_PRO) },
-            modifier = Modifier.weight(1f)
-        )
-        ModeSegment(
-            label = "Diskusi AI",
-            icon = Icons.Rounded.Groups,
-            selected = mode == RoutingMode.DISKUSI,
-            activeColor = OplosanAmber,
-            selectedContentColor = Color(0xFF451A03),
-            onClick = { onModeChange(RoutingMode.DISKUSI) },
             modifier = Modifier.weight(1f)
         )
     }

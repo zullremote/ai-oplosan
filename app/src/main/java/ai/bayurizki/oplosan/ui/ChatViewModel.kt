@@ -15,7 +15,6 @@ import ai.bayurizki.oplosan.data.ResponseMeta
 import ai.bayurizki.oplosan.data.RoutingMode
 import ai.bayurizki.oplosan.data.SessionEntity
 import ai.bayurizki.oplosan.data.SessionType
-import ai.bayurizki.oplosan.data.SlotHealth
 import ai.bayurizki.oplosan.media.ImageUtils
 import ai.bayurizki.oplosan.network.ApiMessage
 import ai.bayurizki.oplosan.network.ApiStreamEvent
@@ -81,11 +80,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as OplosanApp).container
     private val repository = container.chatRepository
 
-    val sessions: StateFlow<List<SessionEntity>> = repository.observeSessions()
+    /** Main Chat AI screen history: only sessions with sessionType = CHAT. */
+    val chatSessions: StateFlow<List<SessionEntity>> = repository.observeChatSessions()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Dedicated Diskusi AI screen history: only sessions with sessionType = DISKUSI. */
+    val discussionSessions: StateFlow<List<SessionEntity>> = repository.observeDiscussionSessions()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _currentSessionId = MutableStateFlow<String?>(null)
     val currentSessionId: StateFlow<String?> = _currentSessionId.asStateFlow()
+
+    private val _currentSessionType = MutableStateFlow(SessionType.CHAT)
+    val currentSessionType: StateFlow<String> = _currentSessionType.asStateFlow()
 
     private val _initialized = MutableStateFlow(false)
     val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
@@ -121,9 +128,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var streamJob: Job? = null
 
     init {
-        // Open the most recent conversation on cold start.
+        // Open the most recent CHAT conversation on cold start; Diskusi AI has its own screen.
         viewModelScope.launch {
-            _currentSessionId.value = repository.latestSessionId()
+            _currentSessionId.value = repository.latestSessionId(SessionType.CHAT)
             _initialized.value = true
         }
         // Once a finalized draft has landed in Room, remove the temporary draft bubble.
@@ -190,30 +197,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { File(path).delete() }
     }
 
-    fun sendMessage() {
+    /** Sends a regular chat turn (Oplosan / Arena Pro) into a CHAT session. */
+    fun sendMessage() = sendUserMessage(SessionType.CHAT)
+
+    /** Sends a discussion topic into a DISKUSI session on the dedicated screen. */
+    fun sendDiscussionMessage() = sendUserMessage(SessionType.DISKUSI)
+
+    private fun sendUserMessage(sessionType: String) {
+        val normalizedType = SessionType.normalize(sessionType)
         val existingDraft = _draft.value
         if (existingDraft != null && existingDraft.sessionId == _currentSessionId.value && existingDraft.isGenerating) return
-        if (_attachingCount.value > 0) {
+
+        if (normalizedType == SessionType.CHAT && _attachingCount.value > 0) {
             emitEvent("Tunggu pemrosesan gambar selesai.")
             return
         }
         val text = _input.value.trim()
-        val attachments = _pendingAttachments.value.map { it.path }
-        if (text.isEmpty() && attachments.isEmpty()) return
+        val attachments = if (normalizedType == SessionType.CHAT) {
+            _pendingAttachments.value.map { it.path }
+        } else {
+            emptyList()
+        }
+        if (normalizedType == SessionType.CHAT) {
+            if (text.isEmpty() && attachments.isEmpty()) return
+        } else if (text.isEmpty()) {
+            return
+        }
 
         _input.value = ""
         _pendingAttachments.value = emptyList()
 
-        val mode = container.settingsStore.settings.value.routingMode
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val currentId = _currentSessionId.value
             val currentSession = currentId?.let { repository.getSession(it) }
-            val desiredType = if (mode == RoutingMode.DISKUSI) SessionType.DISKUSI else SessionType.CHAT
+            _currentSessionType.value = normalizedType
             val targetSessionId: String
-            if (currentSession == null || currentSession.sessionType != desiredType) {
-                // Switching between regular chat and Diskusi AI starts a fresh session of that type
-                // so history lists stay neatly separated.
+            if (currentSession == null || currentSession.sessionType != normalizedType) {
+                // A session of the other type must never receive messages from this screen.
                 val newId = UUID.randomUUID().toString()
                 val userMessage = MessageEntity(
                     id = UUID.randomUUID().toString(),
@@ -227,7 +248,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sessionId = newId,
                     title = ChatRepository.buildTitle(text, attachments.isNotEmpty()),
                     userMessage = userMessage,
-                    sessionType = desiredType,
+                    sessionType = normalizedType,
                     now = now
                 )
                 _currentSessionId.value = newId
@@ -244,7 +265,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 repository.addMessage(userMessage, now)
                 targetSessionId = currentId
             }
-            if (mode == RoutingMode.DISKUSI) {
+            if (normalizedType == SessionType.DISKUSI) {
                 launchDiscussion(targetSessionId, rounds = _discussionRounds.value)
             } else {
                 launchGeneration(targetSessionId)
@@ -257,9 +278,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _currentSessionId.value ?: return
         val current = _draft.value
         if (current != null && current.sessionId == sessionId && current.isGenerating) return
-        val mode = container.settingsStore.settings.value.routingMode
-        val sessionType = sessions.value.firstOrNull { it.id == sessionId }?.sessionType
-        if (mode == RoutingMode.DISKUSI || sessionType == SessionType.DISKUSI) {
+        if (_currentSessionType.value == SessionType.DISKUSI) {
             launchDiscussion(sessionId, rounds = _discussionRounds.value)
         } else {
             launchGeneration(sessionId)
@@ -268,6 +287,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Runs one more full round of the current discussion without needing a new user prompt. */
     fun continueDiscussionRound() {
+        if (_currentSessionType.value != SessionType.DISKUSI) return
         val sessionId = _currentSessionId.value ?: return
         val current = _draft.value
         if (current != null && current.sessionId == sessionId && current.isGenerating) return
@@ -280,6 +300,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks the first active discussion participant to summarize the main points. */
     fun makeDiscussionConclusion() {
+        if (_currentSessionType.value != SessionType.DISKUSI) return
         val sessionId = _currentSessionId.value ?: return
         val current = _draft.value
         if (current != null && current.sessionId == sessionId && current.isGenerating) return
@@ -307,9 +328,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamJob?.cancel()
     }
 
-    fun newConversation() {
+    fun newConversation(type: String = _currentSessionType.value) {
+        val normalizedType = SessionType.normalize(type)
         streamJob?.cancel()
         _draft.value = null
+        _currentSessionType.value = normalizedType
         _currentSessionId.value = null
         _input.value = ""
         _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
@@ -318,9 +341,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _discussionRounds.value = DiscussionOrchestrator.DEFAULT_ROUNDS
     }
 
+    /** Switches between the dedicated Chat AI and Diskusi AI screens and loads matching history. */
+    fun switchSessionType(type: String) {
+        val normalizedType = SessionType.normalize(type)
+        val sameType = _currentSessionType.value == normalizedType
+        if (sameType && _currentSessionId.value != null) return
+
+        if (!sameType) {
+            streamJob?.cancel()
+            _draft.value = null
+            _input.value = ""
+            _pendingAttachments.value.forEach { runCatching { File(it.path).delete() } }
+            _pendingAttachments.value = emptyList()
+            _excludedParticipantIds.value = emptySet()
+            _discussionRounds.value = DiscussionOrchestrator.DEFAULT_ROUNDS
+        }
+        _currentSessionType.value = normalizedType
+        val cached = if (normalizedType == SessionType.DISKUSI) {
+            discussionSessions.value
+        } else {
+            chatSessions.value
+        }
+        _currentSessionId.value = cached.firstOrNull()?.id
+        if (_currentSessionId.value == null) {
+            viewModelScope.launch {
+                val latest = repository.latestSessionId(normalizedType)
+                if (_currentSessionType.value == normalizedType && _currentSessionId.value == null) {
+                    _currentSessionId.value = latest
+                }
+            }
+        }
+    }
+
     fun selectSession(sessionId: String) {
-        if (sessionId == _currentSessionId.value) return
+        val targetType = when {
+            chatSessions.value.any { it.id == sessionId } -> SessionType.CHAT
+            discussionSessions.value.any { it.id == sessionId } -> SessionType.DISKUSI
+            else -> _currentSessionType.value
+        }
+        if (sessionId == _currentSessionId.value && targetType == _currentSessionType.value) return
         streamJob?.cancel()
+        _draft.value = null
+        _currentSessionType.value = targetType
         _currentSessionId.value = sessionId
     }
 
@@ -333,7 +395,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.deleteSession(sessionId)
             if (wasCurrent) {
-                _currentSessionId.value = repository.latestSessionId()
+                _currentSessionId.value = repository.latestSessionId(_currentSessionType.value)
             }
             emitEvent("Percakapan dihapus.")
         }

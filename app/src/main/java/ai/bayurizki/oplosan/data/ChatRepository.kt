@@ -10,11 +10,19 @@ import java.util.UUID
 class ChatRepository(private val db: OplosanDatabase) {
     private val dao = db.chatDao()
 
-    fun observeSessions(): Flow<List<SessionEntity>> = dao.observeSessions()
+    /** Dedicated filtered history for the main Chat AI screen. */
+    fun observeChatSessions(): Flow<List<SessionEntity>> = dao.observeSessionsByType(SessionType.CHAT)
+
+    /** Dedicated filtered history for the Diskusi AI screen. */
+    fun observeDiscussionSessions(): Flow<List<SessionEntity>> = dao.observeSessionsByType(SessionType.DISKUSI)
+
+    fun observeSessionsByType(sessionType: String): Flow<List<SessionEntity>> =
+        dao.observeSessionsByType(SessionType.normalize(sessionType))
 
     fun observeMessages(sessionId: String): Flow<List<MessageEntity>> = dao.observeMessages(sessionId)
 
-    suspend fun latestSessionId(): String? = dao.latestSession()?.id
+    suspend fun latestSessionId(sessionType: String): String? =
+        dao.latestSessionByType(SessionType.normalize(sessionType))?.id
 
     suspend fun getSession(sessionId: String): SessionEntity? = dao.getSession(sessionId)
 

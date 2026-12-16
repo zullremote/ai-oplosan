@@ -64,7 +64,7 @@ class DiscussionOrchestratorTest {
                 slot("cooldown_past", "Pulih"),
                 arena
             ),
-            routingMode = RoutingMode.DISKUSI,
+            routingMode = RoutingMode.OPLOSAN,
             arenaModel = "claude-sonnet-5-5"
         )
         val health = mapOf(
@@ -79,6 +79,14 @@ class DiscussionOrchestratorTest {
         assertEquals("gemini-3.8-flash", ready[0].model)
         assertEquals("claude-sonnet-5-5", ready.last().model)
         assertEquals("Arena Key 1 - claude-sonnet-5-5", ready.last().badgeLabel)
+        assertEquals("Arena Key 1 \u2022 claude-sonnet-5-5", ready.last().headerLabel)
+    }
+
+    @Test
+    fun `discussion bubble header uses bullet while payload keeps dash label`() {
+        val current = participant("x", "Mock Alpha", "mock-alpha")
+        assertEquals("Mock Alpha - mock-alpha", current.badgeLabel)
+        assertEquals("Mock Alpha \u2022 mock-alpha", current.headerLabel)
     }
 
     @Test

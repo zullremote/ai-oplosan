@@ -45,9 +45,10 @@ class SettingsStore(context: Context) {
         val existingIds = parsed.map { it.id }.toSet()
         val providers = parsed + ProviderDefaults.defaultProviders().filter { it.id !in existingIds }
 
-        val mode = runCatching {
+        val storedMode = runCatching {
             RoutingMode.valueOf(prefs.getString(KEY_MODE, RoutingMode.OPLOSAN.name) ?: RoutingMode.OPLOSAN.name)
         }.getOrDefault(RoutingMode.OPLOSAN)
+        val mode = sanitizeRoutingMode(storedMode)
 
         val storedModel = prefs.getString(KEY_ARENA_MODEL, ArenaModels.DEFAULT_ID) ?: ArenaModels.DEFAULT_ID
         val arenaModel = if (storedModel in ArenaModels.IDS) storedModel else ArenaModels.DEFAULT_ID
@@ -172,7 +173,7 @@ class SettingsStore(context: Context) {
         current.copy(providers = current.providers.filterNot { it.id == id && !it.builtIn })
     }
 
-    fun setRoutingMode(mode: RoutingMode) = update { it.copy(routingMode = mode) }
+    fun setRoutingMode(mode: RoutingMode) = update { it.copy(routingMode = sanitizeRoutingMode(mode)) }
 
     fun setArenaModel(modelId: String) {
         if (modelId !in ArenaModels.IDS) return
@@ -277,6 +278,10 @@ class SettingsStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         }
+
+        /** v1.3.1 removed Diskusi AI from the chat routing toggle; migrate legacy persisted mode. */
+        internal fun sanitizeRoutingMode(mode: RoutingMode): RoutingMode =
+            if (mode == RoutingMode.DISKUSI) RoutingMode.OPLOSAN else mode
 
         internal fun serializeProviders(providers: List<ProviderSlot>): String {
             val array = JSONArray()

@@ -14,17 +14,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ai.bayurizki.oplosan.data.SessionType
 import ai.bayurizki.oplosan.data.ThemeMode
 import ai.bayurizki.oplosan.ui.screens.ChatScreen
+import ai.bayurizki.oplosan.ui.screens.DiskusiScreen
 import ai.bayurizki.oplosan.ui.screens.SettingsScreen
 import ai.bayurizki.oplosan.ui.screens.SettingsTab
 import ai.bayurizki.oplosan.ui.theme.OplosanTheme
 
-/** Two-screen app shell: chat (with history drawer) and full-screen provider settings. */
+/** App shell: dedicated Chat AI / Diskusi AI screens (shared history drawer) + settings. */
 @Composable
 fun OplosanAppRoot() {
     val settingsViewModel: SettingsViewModel = viewModel()
+    val chatViewModel: ChatViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val currentSessionType by chatViewModel.currentSessionType.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val darkTheme = when (settings.themeMode) {
         ThemeMode.SYSTEM -> systemDark
@@ -62,8 +66,15 @@ fun OplosanAppRoot() {
                 initialTab = SettingsTab.entries.firstOrNull { it.name == settingsTabName } ?: SettingsTab.GENERAL,
                 onBack = { showSettings = false }
             )
+        } else if (currentSessionType == SessionType.DISKUSI) {
+            DiskusiScreen(
+                viewModel = chatViewModel,
+                onOpenSettings = { openSettings(SettingsTab.GENERAL) },
+                onOpenApiKeySettings = { openSettings(SettingsTab.API_KEYS) }
+            )
         } else {
             ChatScreen(
+                viewModel = chatViewModel,
                 onOpenSettings = { openSettings(SettingsTab.GENERAL) },
                 onOpenApiKeySettings = { openSettings(SettingsTab.API_KEYS) }
             )

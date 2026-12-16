@@ -153,13 +153,14 @@ private fun promptSuggestions(): List<PromptSuggestion> = listOf(
 @Composable
 fun ChatScreen(
     onOpenSettings: () -> Unit,
-    onOpenApiKeySettings: () -> Unit
+    onOpenApiKeySettings: () -> Unit,
+    viewModel: ChatViewModel = viewModel()
 ) {
-    val viewModel: ChatViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel()
     val context = LocalContext.current
 
-    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val chatSessions by viewModel.chatSessions.collectAsStateWithLifecycle()
+    val discussionSessions by viewModel.discussionSessions.collectAsStateWithLifecycle()
     val currentSessionId by viewModel.currentSessionId.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
@@ -168,9 +169,6 @@ fun ChatScreen(
     val attachingCount by viewModel.attachingCount.collectAsStateWithLifecycle()
     val initialized by viewModel.initialized.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
-    val health by settingsViewModel.health.collectAsStateWithLifecycle()
-    val excludedParticipantIds by viewModel.excludedParticipantIds.collectAsStateWithLifecycle()
-    val discussionRounds by viewModel.discussionRounds.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -223,16 +221,6 @@ fun ChatScreen(
             (current.finalMessageId == null || messages.none { it.id == current.finalMessageId })
     }
     val isGenerating = visibleDraft?.isGenerating == true
-    val readyDiscussionParticipants = remember(settings.providers, settings.arenaModel, health) {
-        DiscussionOrchestrator.readyParticipants(settings, health)
-    }
-    val currentSession = sessions.firstOrNull { it.id == currentSessionId }
-    val discussionSessionActive =
-        settings.routingMode == RoutingMode.DISKUSI &&
-            currentSession?.sessionType == SessionType.DISKUSI
-    val showDiscussionActions = discussionSessionActive &&
-        !isGenerating &&
-        messages.any { it.role == MessageRole.ASSISTANT && it.mode == RoutingMode.DISKUSI.name }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -244,25 +232,20 @@ fun ChatScreen(
                 drawerContentColor = OplosanTextPrimary
             ) {
                 DrawerContent(
-                    sessions = sessions,
+                    chatSessions = chatSessions,
+                    discussionSessions = discussionSessions,
+                    currentScreen = SessionType.CHAT,
                     currentSessionId = currentSessionId,
                     activeProviderCount = settings.providers.count { it.isEligible },
-                    personas = settings.personas,
-                    activePersonaId = settings.activePersonaId,
-                    onSelectPersona = { id -> settingsViewModel.setActivePersona(id) },
-                    onNewChat = {
-                        viewModel.newConversation()
+                    onNavigate = { type ->
+                        viewModel.switchSessionType(type)
+                        scope.launch { drawerState.close() }
+                    },
+                    onNewSession = {
+                        viewModel.newConversation(SessionType.CHAT)
                         scope.launch { drawerState.close() }
                     },
                     onSelectSession = { id ->
-                        val target = sessions.firstOrNull { it.id == id }
-                        if (target?.sessionType == SessionType.DISKUSI) {
-                            if (settings.routingMode != RoutingMode.DISKUSI) {
-                                settingsViewModel.setRoutingMode(RoutingMode.DISKUSI)
-                            }
-                        } else if (settings.routingMode == RoutingMode.DISKUSI) {
-                            settingsViewModel.setRoutingMode(RoutingMode.OPLOSAN)
-                        }
                         viewModel.selectSession(id)
                         scope.launch { drawerState.close() }
                     },
@@ -290,12 +273,7 @@ fun ChatScreen(
                     activePersonaId = settings.activePersonaId,
                     onPersonaChange = { id -> settingsViewModel.setActivePersona(id) },
                     onMenuClick = { scope.launch { drawerState.open() } },
-                    onOpenApiKeySettings = onOpenApiKeySettings,
-                    discussionParticipants = readyDiscussionParticipants,
-                    excludedParticipantIds = excludedParticipantIds,
-                    discussionRounds = discussionRounds,
-                    onToggleParticipant = viewModel::toggleDiscussionParticipant,
-                    onDiscussionRoundsChange = viewModel::setDiscussionRounds
+                    onOpenApiKeySettings = onOpenApiKeySettings
                 )
             },
             bottomBar = {
@@ -361,12 +339,9 @@ fun ChatScreen(
                             sessionId = currentSessionId,
                             messages = messages,
                             draft = visibleDraft,
-                            showDiscussionActions = showDiscussionActions,
                             onCopy = copyToClipboard,
                             onRetry = viewModel::retryLast,
-                            onDismiss = viewModel::dismissError,
-                            onContinueRound = viewModel::continueDiscussionRound,
-                            onConclude = viewModel::makeDiscussionConclusion
+                            onDismiss = viewModel::dismissError
                         )
                     }
                 }
@@ -436,16 +411,13 @@ private fun ChatMessageList(
     sessionId: String?,
     messages: List<MessageEntity>,
     draft: ChatDraft?,
-    showDiscussionActions: Boolean,
     onCopy: (String, String) -> Unit,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit,
-    onContinueRound: () -> Unit,
-    onConclude: () -> Unit
+    onDismiss: () -> Unit
 ) {
     val listState = rememberLazyListState()
     val draftVisible = draft != null
-    val itemCount = messages.size + if (draftVisible) 1 else 0 + if (showDiscussionActions) 1 else 0
+    val itemCount = messages.size + if (draftVisible) 1 else 0
     val lastMessage = messages.lastOrNull()
 
     LaunchedEffect(
@@ -482,72 +454,6 @@ private fun ChatMessageList(
                     onDismiss = onDismiss
                 )
             }
-        }
-        if (showDiscussionActions && draft == null) {
-            item(key = "discussion-actions") {
-                DiscussionQuickActions(
-                    onContinueRound = onContinueRound,
-                    onConclude = onConclude
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscussionQuickActions(
-    onContinueRound: () -> Unit,
-    onConclude: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Button(
-            onClick = onContinueRound,
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OplosanBlue, contentColor = OplosanWhite),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Groups,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = "Lanjut 1 Ronde",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-        }
-        Button(
-            onClick = onConclude,
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = OplosanAmber,
-                contentColor = androidx.compose.ui.graphics.Color(0xFF451A03)
-            ),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Description,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = "Buat Kesimpulan",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
         }
     }
 }

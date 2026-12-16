@@ -231,4 +231,11 @@ class SettingsStoreTest {
         val custom = ResponseMeta("custom_123", "Mock OpenCode", "deepseek-v4.1-flash-free", RoutingMode.OPLOSAN, fallback = false)
         assertTrue(custom.showInChatBadge)
     }
+
+    @Test
+    fun `legacy diskusi routing mode migrates to oplosan on the chat screen`() {
+        assertEquals(RoutingMode.OPLOSAN, SettingsStore.sanitizeRoutingMode(RoutingMode.DISKUSI))
+        assertEquals(RoutingMode.OPLOSAN, SettingsStore.sanitizeRoutingMode(RoutingMode.OPLOSAN))
+        assertEquals(RoutingMode.ARENA_PRO, SettingsStore.sanitizeRoutingMode(RoutingMode.ARENA_PRO))
+    }
 }

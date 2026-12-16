@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
-    fun observeSessions(): Flow<List<SessionEntity>>
+    @Query("SELECT * FROM sessions WHERE sessionType = :sessionType ORDER BY updatedAt DESC")
+    fun observeSessionsByType(sessionType: String): Flow<List<SessionEntity>>
 
     @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC, id ASC")
     fun observeMessages(sessionId: String): Flow<List<MessageEntity>>
@@ -17,8 +17,8 @@ interface ChatDao {
     @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC, id ASC")
     suspend fun getMessages(sessionId: String): List<MessageEntity>
 
-    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT 1")
-    suspend fun latestSession(): SessionEntity?
+    @Query("SELECT * FROM sessions WHERE sessionType = :sessionType ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latestSessionByType(sessionType: String): SessionEntity?
 
     @Query("SELECT * FROM sessions WHERE id = :id LIMIT 1")
     suspend fun getSession(id: String): SessionEntity?
